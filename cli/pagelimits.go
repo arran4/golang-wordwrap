@@ -61,11 +61,10 @@ type Scenario struct {
 // PageLimits is a subcommand `wordwrap pagelimits`
 func PageLimits() error {
 	// Setup dependencies
-	gr, err := util.OpenFont("goregular")
+	fontRegular, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		return fmt.Errorf("failed to open font: %w", err)
 	}
-	fontRegular := util.GetFontFace(24, 96, gr)
 
 	// Sample Text
 	lorem := "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."

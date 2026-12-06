@@ -35,11 +35,10 @@ func SimpleWrapToImage(width int, height int, dpiStr string, fontname string, fo
 	}
 
 	i := image.NewRGBA(image.Rect(0, 0, width, height))
-	gr, err := util.OpenFont(fontname)
+	grf, err := util.GetFace(fontname, fontsize, dpi)
 	if err != nil {
 		return fmt.Errorf("error opening font %s: %w", fontname, err)
 	}
-	grf := util.GetFontFace(fontsize, dpi, gr)
 	text, err := GetText(textsource)
 	if err != nil {
 		return fmt.Errorf("text fetch error: %w", err)

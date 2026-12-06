@@ -14,12 +14,14 @@ import (
 
 func Example_richTextComprehensive() {
 	// 1. Setup Resources
-	gr, err := util.OpenFont("goregular")
+	fontRegular, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fontRegular := util.GetFontFace(24, 96, gr)
-	fontLarge := util.GetFontFace(40, 96, gr)
+	fontLarge, err := util.GetFace("goregular", 40, 96)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// Create a simple red box image for inline image demo
 	redBox := image.NewRGBA(image.Rect(0, 0, 30, 80))

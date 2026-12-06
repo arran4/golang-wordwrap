@@ -34,11 +34,10 @@ func DoGoal() error {
 		i = dst
 	}
 
-	gr, err := util.OpenFont("goregular")
+	grf, err := util.GetFace("goregular", 16, 75)
 	if err != nil {
 		return fmt.Errorf("error opening font %s: %w", "goregular", err)
 	}
-	grf := util.GetFontFace(16, 75, gr)
 	text := "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vivamus placerat fermentum quam aliquam lobortis."
 	target := image.Rect(350, 44, 592, 209)
 	sw := wordwrap.NewSimpleWrapper([]*wordwrap.Content{wordwrap.NewContent(text)}, grf)
