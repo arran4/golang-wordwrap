@@ -29,9 +29,14 @@ func (sw *SimpleWrapper) SetVerticalBlockPosition(hp VerticalBlockPosition) {
 	sw.verticalBlockPosition = hp
 }
 
+// AddFoldConfig registers a FolderOption to be applied when constructing folders.
+func (sw *SimpleWrapper) AddFoldConfig(option FolderOption) {
+	sw.folderOptions = append(sw.folderOptions, option)
+}
+
 // addFoldConfig allows passing down of FolderOption
 func (sw *SimpleWrapper) addFoldConfig(option FolderOption) {
-	sw.folderOptions = append(sw.folderOptions, option)
+	sw.AddFoldConfig(option)
 }
 
 // SimpleWrapTextToImage all in one helper function to wrap text onto an image. Use image.Image's SubImage() to specify
@@ -150,9 +155,14 @@ func (sw *SimpleWrapper) ApplyOptions(opts ...WrapperOption) {
 	}
 }
 
+// AddBoxConfig registers a BoxerOption to be applied when constructing or configuring a boxer.
+func (sw *SimpleWrapper) AddBoxConfig(bo BoxerOption) {
+	sw.boxerOptions = append(sw.boxerOptions, bo)
+}
+
 // addBoxConfig Adds a constructor box config option to the boxer
 func (sw *SimpleWrapper) addBoxConfig(bo BoxerOption) {
-	sw.boxerOptions = append(sw.boxerOptions, bo)
+	sw.AddBoxConfig(bo)
 }
 
 type FitterConfig struct {
