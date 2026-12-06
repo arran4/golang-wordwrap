@@ -238,3 +238,12 @@ func (sw *SimpleWrapper) TextToRect(r image.Rectangle, ops ...FitterOption) ([]L
 func (sw *SimpleWrapper) HasNext() bool {
 	return sw.boxer.HasNext()
 }
+
+// Reset resets the underlying boxer and pagination counters so layout can run from the beginning.
+func (sw *SimpleWrapper) Reset() {
+	if sw.boxer != nil {
+		sw.boxer.Reset()
+	}
+	sw.currentPage = 0
+	sw.boxCount = 0
+}

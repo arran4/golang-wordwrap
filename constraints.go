@@ -139,21 +139,41 @@ type LayoutResult struct {
 	PageBackground color.Color
 }
 
+// SpecLayoutWrapper is the minimal capability required by LayoutToSpecs to measure
+// and wrap content across multiple constraint passes without copying layout logic.
+type SpecLayoutWrapper interface {
+	Reset()
+	TextToRect(r image.Rectangle, ops ...FitterOption) ([]Line, image.Point, error)
+}
+
+var _ SpecLayoutWrapper = (*SimpleWrapper)(nil)
+
 // TextToSpecs performs layout based on complex constraints.
 // It returns the layout result containing lines, page size, and offsets.
 func (sw *SimpleWrapper) TextToSpecs(opts ...SpecOption) (*LayoutResult, error) {
+	return LayoutToSpecs(sw, opts...)
+}
+
+// LayoutToSpecs performs multi-pass width and height constraint layout for any
+// SpecLayoutWrapper implementation, keeping generic constraint logic in wordwrap.
+func LayoutToSpecs(w SpecLayoutWrapper, opts ...SpecOption) (*LayoutResult, error) {
+	if w == nil {
+		return nil, fmt.Errorf("layout wrapper is nil")
+	}
 	config := SpecConfig{
 		WidthFn:  Unbounded(),
 		HeightFn: Unbounded(),
 	}
 	for _, opt := range opts {
-		opt.ApplySpec(&config)
+		if opt != nil {
+			opt.ApplySpec(&config)
+		}
 	}
 
-	sw.boxer.Reset()
+	w.Reset()
 
 	inf := 1000000
-	lines, _, err := sw.TextToRect(image.Rect(0, 0, inf, inf))
+	lines, _, err := w.TextToRect(image.Rect(0, 0, inf, inf))
 	if err != nil {
 		return nil, fmt.Errorf("measure pass failed: %w", err)
 	}
@@ -175,12 +195,12 @@ func (sw *SimpleWrapper) TextToSpecs(opts ...SpecOption) (*LayoutResult, error) 
 	}
 	targetContentWidth := targetPageWidth - marginH
 
-	// We use a large height for layout to detect natural height after wrapping
-	// Then we apply HeightFn to constraint the final PageSize
+	// Use a large height for layout to detect natural height after wrapping,
+	// then apply HeightFn to constrain the final PageSize.
 	layoutHeight := 1000000
 
-	sw.boxer.Reset()
-	lines2, p, err := sw.TextToRect(image.Rect(0, 0, targetContentWidth, layoutHeight))
+	w.Reset()
+	lines2, p, err := w.TextToRect(image.Rect(0, 0, targetContentWidth, layoutHeight))
 	if err != nil {
 		return nil, fmt.Errorf("layout pass failed: %w", err)
 	}
@@ -193,8 +213,8 @@ func (sw *SimpleWrapper) TextToSpecs(opts ...SpecOption) (*LayoutResult, error) 
 	targetContentHeight := targetPageHeight - marginV
 
 	if targetContentHeight < naturalContentHeight {
-		sw.boxer.Reset()
-		lines2, _, err = sw.TextToRect(image.Rect(0, 0, targetContentWidth, targetContentHeight))
+		w.Reset()
+		lines2, _, err = w.TextToRect(image.Rect(0, 0, targetContentWidth, targetContentHeight))
 		if err != nil {
 			return nil, fmt.Errorf("final layout pass failed: %w", err)
 		}
