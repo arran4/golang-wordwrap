@@ -8,22 +8,45 @@ import (
 )
 
 // UnitMetrics describes vertical typography metrics in caller-defined layout units
-// (for example pixels, millimetres, or points).
+// (for example pixels, millimetres, or points). Non-finite or negative fields are
+// treated as zero during layout.
 type UnitMetrics struct {
 	Ascent  float64
 	Descent float64
 	Height  float64
 }
 
-// EffectiveHeight returns Height when positive, otherwise Ascent + Descent.
+func sanitizeNonNeg(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+func sanitizeCoord(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func sanitizeMetrics(m UnitMetrics) UnitMetrics {
+	return UnitMetrics{
+		Ascent:  sanitizeNonNeg(m.Ascent),
+		Descent: sanitizeNonNeg(m.Descent),
+		Height:  sanitizeNonNeg(m.Height),
+	}
+}
+
+// EffectiveHeight returns the vertical line height needed for m, guaranteeing at least
+// Ascent + Descent (while preserving larger explicit line heights / leading).
+// Non-finite or negative values are clamped to 0.
 func (m UnitMetrics) EffectiveHeight() float64 {
-	if m.Height > 0 {
-		return m.Height
+	sm := sanitizeMetrics(m)
+	if span := sm.Ascent + sm.Descent; span > sm.Height {
+		return span
 	}
-	if sum := m.Ascent + m.Descent; sum > 0 {
-		return sum
-	}
-	return 0
+	return sm.Height
 }
 
 // FlowItem represents a single indivisible measurable item (word, whitespace run,
@@ -53,7 +76,7 @@ func (f TextMeasurerFunc) Measure(text string) (float64, UnitMetrics) {
 // FaceMeasurer adapts a font.Face into a TextMeasurer, scaling font.Face pixel
 // metrics (fixed.Int26_6) by unitScale (use 1.0 for pixels, 25.4/dpi for mm, 72.0/dpi for pt).
 func FaceMeasurer(face font.Face, unitScale float64) TextMeasurer {
-	if unitScale <= 0 {
+	if math.IsNaN(unitScale) || math.IsInf(unitScale, 0) || unitScale <= 0 {
 		unitScale = 1.0
 	}
 	return TextMeasurerFunc(func(text string) (float64, UnitMetrics) {
@@ -98,7 +121,7 @@ func TokenizeFlow(text string, m TextMeasurer, tok Tokenizer) []FlowItem[string]
 		if IsCR(atom[0]) || IsLF(atom[0]) {
 			_, metrics := m.Measure(" ")
 			items = append(items, FlowItem[string]{
-				Metrics:   metrics,
+				Metrics:   sanitizeMetrics(metrics),
 				LineBreak: true,
 				Payload:   string(atom),
 			})
@@ -107,8 +130,8 @@ func TokenizeFlow(text string, m TextMeasurer, tok Tokenizer) []FlowItem[string]
 		s := string(atom)
 		adv, metrics := m.Measure(s)
 		items = append(items, FlowItem[string]{
-			Advance:    adv,
-			Metrics:    metrics,
+			Advance:    sanitizeNonNeg(adv),
+			Metrics:    sanitizeMetrics(metrics),
 			Whitespace: IsSpaceButNotCRLF(atom[0]),
 			Payload:    s,
 		})
@@ -119,7 +142,7 @@ func TokenizeFlow(text string, m TextMeasurer, tok Tokenizer) []FlowItem[string]
 // BoxesToFlowItems converts an existing slice of wordwrap.Box values into FlowItems
 // scaled by unitScale (1.0 for pixel coordinates).
 func BoxesToFlowItems(boxes []Box, unitScale float64) []FlowItem[Box] {
-	if unitScale <= 0 {
+	if math.IsNaN(unitScale) || math.IsInf(unitScale, 0) || unitScale <= 0 {
 		unitScale = 1.0
 	}
 	out := make([]FlowItem[Box], 0, len(boxes))
@@ -130,14 +153,14 @@ func BoxesToFlowItems(boxes []Box, unitScale float64) []FlowItem[Box] {
 		_, isLB := b.(*LineBreakBox)
 		m := b.MetricsRect()
 		out = append(out, FlowItem[Box]{
-			Advance:    fixedToFloat(b.AdvanceRect()) * unitScale,
+			Advance:    sanitizeNonNeg(fixedToFloat(b.AdvanceRect()) * unitScale),
 			Whitespace: b.Whitespace(),
 			LineBreak:  isLB,
-			Metrics: UnitMetrics{
+			Metrics: sanitizeMetrics(UnitMetrics{
 				Ascent:  fixedToFloat(m.Ascent) * unitScale,
 				Descent: fixedToFloat(m.Descent) * unitScale,
 				Height:  fixedToFloat(m.Height) * unitScale,
-			},
+			}),
 			Payload: b,
 		})
 	}
@@ -145,6 +168,23 @@ func BoxesToFlowItems(boxes []Box, unitScale float64) []FlowItem[Box] {
 }
 
 // LayoutConfig controls backend-neutral wrapping, positioning, overflow, and pagination.
+//
+// Alignment & Overflow Contracts:
+//   - MaxWidth <= 0 (or non-finite) disables horizontal wrapping (unbounded width);
+//     MaxHeight <= 0 (or non-finite) disables vertical bounds checking (unbounded height).
+//   - Oversized indivisible items wider than MaxWidth still advance onto a single line so
+//     layout always makes forward progress, and set Plan.Overflow = true with
+//     OverflowItemIndex pointing to the earliest overflowing item.
+//   - HorizontalBlockAlign positions the bounding block (width = max line width on page)
+//     within MaxWidth. HorizontalAlign aligns individual lines inside MaxWidth when
+//     HorizontalBlockAlign == LeftBLock, or inside the positioned block width when centered
+//     or right-aligned as a block.
+//   - Line height is always at least max(Ascent) + max(Descent) across the line's items so
+//     mixed-metric items (e.g. tall ascenders plus deep descenders) never overlap vertically.
+//   - Under FullOverflowDuplicate with Paginate == false, the first overflowing line is
+//     included on the page before stopping and setting Overflow = true. With Paginate == true,
+//     a boundary line that exceeds the remaining page height is emitted at the bottom of
+//     the ending page AND duplicated at the top of the next page (matching SimpleWrapper).
 type LayoutConfig struct {
 	OriginX              float64
 	OriginY              float64
@@ -206,6 +246,27 @@ type LayoutPlan[T any] struct {
 
 const layoutEpsilon = 1e-6
 
+type flowLineBuilder struct {
+	indices       []int
+	width         float64
+	ascent        float64
+	descent       float64
+	height        float64
+	explicitBreak bool
+	breakItemIdx  int
+	blankMetrics  UnitMetrics
+}
+
+func (lb *flowLineBuilder) firstIndex() int {
+	if len(lb.indices) > 0 {
+		return lb.indices[0]
+	}
+	if lb.explicitBreak {
+		return lb.breakItemIdx
+	}
+	return -1
+}
+
 // LayoutFlow wraps, positions, and optionally paginates items in caller-defined units
 // without allocating any raster surface.
 func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
@@ -214,45 +275,37 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 		return plan
 	}
 
-	type lineBuilder struct {
-		indices []int
-		width   float64
-		ascent  float64
-		descent float64
-		height  float64
-	}
+	originX := sanitizeCoord(cfg.OriginX)
+	originY := sanitizeCoord(cfg.OriginY)
+	maxWidth := sanitizeNonNeg(cfg.MaxWidth)
+	maxHeight := sanitizeNonNeg(cfg.MaxHeight)
+	lineSpacing := sanitizeNonNeg(cfg.LineSpacing)
 
-	pushItem := func(lb *lineBuilder, idx int, it FlowItem[T]) {
-		lb.indices = append(lb.indices, idx)
-		lb.width += it.Advance
-		if it.Metrics.Ascent > lb.ascent {
-			lb.ascent = it.Metrics.Ascent
-		}
-		if it.Metrics.Descent > lb.descent {
-			lb.descent = it.Metrics.Descent
-		}
-		if h := it.Metrics.EffectiveHeight(); h > lb.height {
-			lb.height = h
+	norm := make([]FlowItem[T], len(items))
+	for i, it := range items {
+		norm[i] = FlowItem[T]{
+			Advance:    sanitizeNonNeg(it.Advance),
+			Metrics:    sanitizeMetrics(it.Metrics),
+			Whitespace: it.Whitespace,
+			LineBreak:  it.LineBreak,
+			Payload:    it.Payload,
 		}
 	}
 
-	trimLine := func(lb *lineBuilder) {
-		if !cfg.TrimTrailingSpace {
-			return
+	markOverflow := func(itemIdx int) {
+		plan.Overflow = true
+		if plan.OverflowItemIndex < 0 && itemIdx >= 0 {
+			plan.OverflowItemIndex = itemIdx
 		}
-		for len(lb.indices) > 0 {
-			last := lb.indices[len(lb.indices)-1]
-			if !items[last].Whitespace || items[last].LineBreak {
-				break
-			}
-			lb.indices = lb.indices[:len(lb.indices)-1]
-		}
+	}
+
+	recalcLine := func(lb *flowLineBuilder) {
 		lb.width = 0
 		lb.ascent = 0
 		lb.descent = 0
 		lb.height = 0
 		for _, idx := range lb.indices {
-			it := items[idx]
+			it := norm[idx]
 			lb.width += it.Advance
 			if it.Metrics.Ascent > lb.ascent {
 				lb.ascent = it.Metrics.Ascent
@@ -264,51 +317,80 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 				lb.height = h
 			}
 		}
+		if len(lb.indices) == 0 && lb.explicitBreak {
+			lb.ascent = lb.blankMetrics.Ascent
+			lb.descent = lb.blankMetrics.Descent
+			lb.height = lb.blankMetrics.EffectiveHeight()
+		}
+		if span := lb.ascent + lb.descent; span > lb.height {
+			lb.height = span
+		}
+	}
+
+	finalizeLine := func(lb *flowLineBuilder) {
+		if cfg.TrimTrailingSpace {
+			var trimmedFallback UnitMetrics
+			for len(lb.indices) > 0 {
+				lastIdx := lb.indices[len(lb.indices)-1]
+				if !norm[lastIdx].Whitespace || norm[lastIdx].LineBreak {
+					break
+				}
+				if trimmedFallback.EffectiveHeight() == 0 {
+					trimmedFallback = norm[lastIdx].Metrics
+				}
+				lb.indices = lb.indices[:len(lb.indices)-1]
+			}
+			if len(lb.indices) == 0 && lb.explicitBreak && lb.blankMetrics.EffectiveHeight() == 0 {
+				lb.blankMetrics = trimmedFallback
+			}
+		}
+		recalcLine(lb)
+		if maxWidth > 0 && len(lb.indices) > 0 && lb.width > maxWidth+layoutEpsilon {
+			markOverflow(lb.indices[0])
+		}
 	}
 
 	// Step 1: Line breaking
-	var rawLines []lineBuilder
-	cur := lineBuilder{}
-	for idx, it := range items {
+	var rawLines []flowLineBuilder
+	cur := flowLineBuilder{breakItemIdx: -1}
+	for idx, it := range norm {
 		if it.LineBreak {
-			// Ensure blank line retains font line height.
-			if len(cur.indices) == 0 {
-				cur.ascent = it.Metrics.Ascent
-				cur.descent = it.Metrics.Descent
-				cur.height = it.Metrics.EffectiveHeight()
+			cur.explicitBreak = true
+			cur.breakItemIdx = idx
+			cur.blankMetrics = it.Metrics
+			if len(cur.indices) > 0 && cur.blankMetrics.EffectiveHeight() == 0 {
+				recalcLine(&cur)
+				cur.blankMetrics = UnitMetrics{Ascent: cur.ascent, Descent: cur.descent, Height: cur.height}
 			}
-			trimLine(&cur)
+			finalizeLine(&cur)
 			rawLines = append(rawLines, cur)
-			cur = lineBuilder{}
+			cur = flowLineBuilder{breakItemIdx: -1}
 			continue
 		}
 
-		// Drop leading whitespace after an automatic wrap (only when line is empty
-		// due to a previous wrap, not at start of document or explicit line break?
-		// Keep explicit leading spaces at start of document/after explicit newline,
-		// skip spaces only when auto-wrapping? Matching SimpleFolder: keep spaces unless trimmed.)
-		exceeds := cfg.MaxWidth > 0 && len(cur.indices) > 0 && (cur.width+it.Advance) > cfg.MaxWidth+layoutEpsilon
+		exceeds := maxWidth > 0 && len(cur.indices) > 0 && (cur.width+it.Advance) > maxWidth+layoutEpsilon
 		if exceeds {
-			trimLine(&cur)
+			finalizeLine(&cur)
 			rawLines = append(rawLines, cur)
-			cur = lineBuilder{}
+			cur = flowLineBuilder{breakItemIdx: -1}
 			if cfg.TrimTrailingSpace && it.Whitespace {
 				continue
 			}
 		}
-		pushItem(&cur, idx, it)
+		cur.indices = append(cur.indices, idx)
+		recalcLine(&cur)
 	}
 	if len(cur.indices) > 0 {
-		trimLine(&cur)
+		finalizeLine(&cur)
 		rawLines = append(rawLines, cur)
 	}
 
 	// Step 2: Vertical placement and pagination
-	buildPage := func(pageIdx int, lines []lineBuilder) MeasuredPage[T] {
+	buildPage := func(pageIdx int, lines []flowLineBuilder) MeasuredPage[T] {
 		page := MeasuredPage[T]{
 			Index: pageIdx,
-			X:     cfg.OriginX,
-			Y:     cfg.OriginY,
+			X:     originX,
+			Y:     originY,
 		}
 		var maxW float64
 		var contentH float64
@@ -318,36 +400,39 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 			}
 			contentH += lb.height
 			if i+1 < len(lines) {
-				contentH += cfg.LineSpacing
+				contentH += lineSpacing
 			}
 		}
 
 		blockOffsetX := 0.0
-		if cfg.MaxWidth > 0 {
+		if maxWidth > 0 {
 			switch cfg.HorizontalBlockAlign {
 			case HorizontalCenterBlock:
-				blockOffsetX = (cfg.MaxWidth - maxW) / 2.0
+				blockOffsetX = (maxWidth - maxW) / 2.0
 			case RightBlock:
-				blockOffsetX = cfg.MaxWidth - maxW
+				blockOffsetX = maxWidth - maxW
 			}
 		}
 		blockOffsetY := 0.0
-		if cfg.MaxHeight > 0 {
+		if maxHeight > 0 {
 			switch cfg.VerticalBlockAlign {
 			case VerticalCenterBlock:
-				blockOffsetY = (cfg.MaxHeight - contentH) / 2.0
+				blockOffsetY = (maxHeight - contentH) / 2.0
 			case BottomBlock:
-				blockOffsetY = cfg.MaxHeight - contentH
+				blockOffsetY = maxHeight - contentH
 			}
 		}
 
-		curY := cfg.OriginY + blockOffsetY
+		// Lines align across maxWidth when block-left-aligned inside a bounded width;
+		// otherwise lines align within the positioned block's own width (maxW).
+		alignWidth := maxW
+		if maxWidth > 0 && cfg.HorizontalBlockAlign == LeftBLock {
+			alignWidth = maxWidth
+		}
+
+		curY := originY + blockOffsetY
 		for i, lb := range lines {
 			lineOffsetX := 0.0
-			alignWidth := maxW
-			if cfg.MaxWidth > 0 {
-				alignWidth = cfg.MaxWidth - blockOffsetX
-			}
 			switch cfg.HorizontalAlign {
 			case HorizontalCenterLines:
 				lineOffsetX = (alignWidth - lb.width) / 2.0
@@ -355,7 +440,7 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 				lineOffsetX = alignWidth - lb.width
 			}
 
-			lineX := cfg.OriginX + blockOffsetX + lineOffsetX
+			lineX := originX + blockOffsetX + lineOffsetX
 			baselineY := curY + lb.ascent
 			ml := MeasuredLine[T]{
 				Index:     i,
@@ -371,7 +456,7 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 
 			curX := lineX
 			for _, idx := range lb.indices {
-				it := items[idx]
+				it := norm[idx]
 				ih := it.Metrics.EffectiveHeight()
 				ml.Items = append(ml.Items, PlacedItem[T]{
 					X:          curX,
@@ -389,7 +474,7 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 			page.Lines = append(page.Lines, ml)
 			curY += lb.height
 			if i+1 < len(lines) {
-				curY += cfg.LineSpacing
+				curY += lineSpacing
 			}
 		}
 		page.Width = math.Max(maxW, 0)
@@ -397,74 +482,8 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 		return page
 	}
 
-	if cfg.MaxHeight <= 0 {
-		p := buildPage(0, rawLines)
-		plan.Pages = []MeasuredPage[T]{p}
-		plan.TotalWidth = p.Width
-		plan.TotalHeight = p.Height
-		return plan
-	}
-
-	var curPageLines []lineBuilder
-	curH := 0.0
-	pageIdx := 0
-	for lineIdx, lb := range rawLines {
-		stepH := lb.height
-		if len(curPageLines) > 0 {
-			stepH += cfg.LineSpacing
-		}
-		fits := curH+stepH <= cfg.MaxHeight+layoutEpsilon
-		if !fits && cfg.Overflow == DescentOverflow {
-			fits = curH+lb.ascent <= cfg.MaxHeight+layoutEpsilon
-			if len(curPageLines) > 0 {
-				fits = curH+cfg.LineSpacing+lb.ascent <= cfg.MaxHeight+layoutEpsilon
-			}
-		}
-		if !fits && len(curPageLines) > 0 {
-			if cfg.Paginate {
-				p := buildPage(pageIdx, curPageLines)
-				plan.Pages = append(plan.Pages, p)
-				if p.Width > plan.TotalWidth {
-					plan.TotalWidth = p.Width
-				}
-				if p.Height > plan.TotalHeight {
-					plan.TotalHeight = p.Height
-				}
-				pageIdx++
-				curPageLines = nil
-				curH = 0
-				stepH = lb.height
-				if cfg.Overflow == FullOverflowDuplicate && lineIdx > 0 {
-					// Keep deterministic single-occurrence pagination unless FullOverflowDuplicate requested on non-paginated single frame.
-					_ = lineIdx
-				}
-			} else {
-				plan.Overflow = true
-				if len(lb.indices) > 0 {
-					plan.OverflowItemIndex = lb.indices[0]
-				}
-				if cfg.Overflow == FullOverflowDuplicate {
-					curPageLines = append(curPageLines, lb)
-				}
-				break
-			}
-		} else if !fits && len(curPageLines) == 0 {
-			// Single line exceeds MaxHeight.
-			plan.Overflow = true
-			if !cfg.Paginate {
-				if len(lb.indices) > 0 {
-					plan.OverflowItemIndex = lb.indices[0]
-				}
-				if cfg.Overflow != FullOverflowDuplicate {
-					break
-				}
-			}
-		}
-		curPageLines = append(curPageLines, lb)
-		curH += stepH
-	}
-	if len(curPageLines) > 0 {
-		p := buildPage(pageIdx, curPageLines)
+	flushPage := func(pageIdx int, lines []flowLineBuilder) {
+		p := buildPage(pageIdx, lines)
 		plan.Pages = append(plan.Pages, p)
 		if p.Width > plan.TotalWidth {
 			plan.TotalWidth = p.Width
@@ -472,6 +491,68 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 		if p.Height > plan.TotalHeight {
 			plan.TotalHeight = p.Height
 		}
+	}
+
+	lineFits := func(lb flowLineBuilder, curH float64, hasExisting bool) bool {
+		if maxHeight <= 0 {
+			return true
+		}
+		gap := 0.0
+		if hasExisting {
+			gap = lineSpacing
+		}
+		if curH+gap+lb.height <= maxHeight+layoutEpsilon {
+			return true
+		}
+		if cfg.Overflow == DescentOverflow {
+			return curH+gap+lb.ascent <= maxHeight+layoutEpsilon
+		}
+		return false
+	}
+
+	if maxHeight <= 0 {
+		flushPage(0, rawLines)
+		return plan
+	}
+
+	var curPageLines []flowLineBuilder
+	curH := 0.0
+	pageIdx := 0
+	for _, lb := range rawLines {
+		hasExisting := len(curPageLines) > 0
+		if !lineFits(lb, curH, hasExisting) {
+			if hasExisting && cfg.Paginate {
+				if cfg.Overflow == FullOverflowDuplicate {
+					curPageLines = append(curPageLines, lb)
+				}
+				flushPage(pageIdx, curPageLines)
+				pageIdx++
+				curPageLines = nil
+				curH = 0
+				// Recheck against the fresh empty page height.
+				if !lineFits(lb, 0, false) {
+					markOverflow(lb.firstIndex())
+				}
+			} else {
+				markOverflow(lb.firstIndex())
+				if cfg.Overflow == FullOverflowDuplicate && !cfg.Paginate {
+					curPageLines = append(curPageLines, lb)
+				}
+				if !cfg.Paginate {
+					break
+				}
+			}
+		}
+
+		stepH := lb.height
+		if len(curPageLines) > 0 {
+			stepH += lineSpacing
+		}
+		curPageLines = append(curPageLines, lb)
+		curH += stepH
+	}
+	if len(curPageLines) > 0 {
+		flushPage(pageIdx, curPageLines)
 	}
 	return plan
 }

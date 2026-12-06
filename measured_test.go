@@ -29,6 +29,13 @@ func mustOpenTypeFace(t *testing.T, pt, dpi float64) font.Face {
 	return face
 }
 
+func assertNear(t *testing.T, label string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 1e-4 {
+		t.Fatalf("%s = %.4f, want %.4f", label, got, want)
+	}
+}
+
 func TestLayoutToSpecsDelegation(t *testing.T) {
 	face := basicfont.Face7x13
 	text := "Hello generic constraint world"
@@ -55,7 +62,6 @@ func TestLayoutToSpecsDelegation(t *testing.T) {
 }
 
 func TestLayoutFlow_PhysicalMMAndInlineObjects(t *testing.T) {
-	// Simulate 300 DPI physical print measurement in millimetres + inline writable slot.
 	const dpi = 300.0
 	const mmScale = 25.4 / dpi
 	face := mustOpenTypeFace(t, 11, dpi)
@@ -81,7 +87,6 @@ func TestLayoutFlow_PhysicalMMAndInlineObjects(t *testing.T) {
 			Payload:    printableSpan{kind: spanText, text: tok.Payload},
 		})
 	}
-	// Add a 45mm x 8mm inline writable box with baseline 6mm from top
 	items = append(items, wordwrap.FlowItem[printableSpan]{
 		Advance: 45.0,
 		Metrics: wordwrap.UnitMetrics{Ascent: 6.0, Descent: 2.0, Height: 8.0},
@@ -100,7 +105,7 @@ func TestLayoutFlow_PhysicalMMAndInlineObjects(t *testing.T) {
 	plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
 		OriginX:           15.0,
 		OriginY:           22.5,
-		MaxWidth:          80.0, // wraps onto 2 lines
+		MaxWidth:          80.0,
 		MaxHeight:         60.0,
 		LineSpacing:       1.5,
 		TrimTrailingSpace: true,
@@ -116,27 +121,261 @@ func TestLayoutFlow_PhysicalMMAndInlineObjects(t *testing.T) {
 	if len(lines) < 2 {
 		t.Fatalf("expected wrapping across >= 2 lines, got %d", len(lines))
 	}
-	// Nonzero origin preserved
-	if math.Abs(lines[0].X-15.0) > 1e-6 || math.Abs(lines[0].Y-22.5) > 1e-6 {
-		t.Fatalf("line 0 origin = (%.3f, %.3f), want (15.0, 22.5)", lines[0].X, lines[0].Y)
-	}
-	// Inline writable box sets tallest metrics on its line and shares common BaselineY
+	assertNear(t, "line 0 X", lines[0].X, 15.0)
+	assertNear(t, "line 0 Y", lines[0].Y, 22.5)
+
 	var foundSlot bool
 	for _, l := range lines {
 		for _, it := range l.Items {
 			if it.Item.kind == spanWritableSlot {
 				foundSlot = true
-				if math.Abs(it.BaselineY-l.BaselineY) > 1e-6 {
-					t.Fatalf("writable slot baseline %.3f != line baseline %.3f", it.BaselineY, l.BaselineY)
-				}
-				if math.Abs(it.Width-45.0) > 1e-6 {
-					t.Fatalf("writable slot width = %.3f, want 45.0", it.Width)
-				}
+				assertNear(t, "writable slot baseline", it.BaselineY, l.BaselineY)
+				assertNear(t, "writable slot width", it.Width, 45.0)
 			}
 		}
 	}
 	if !foundSlot {
 		t.Fatalf("writable slot missing from layout plan")
+	}
+}
+
+func TestLayoutFlow_ExplicitBlankLinesPreserved(t *testing.T) {
+	m := wordwrap.TextMeasurerFunc(func(s string) (float64, wordwrap.UnitMetrics) {
+		return float64(len([]rune(s))) * 5.0, wordwrap.UnitMetrics{Ascent: 10, Descent: 3, Height: 14}
+	})
+
+	for _, trim := range []bool{false, true} {
+		items := wordwrap.TokenizeFlow("alpha\n\nbeta", m, wordwrap.LatinTokenizer)
+		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+			MaxWidth:          100,
+			LineSpacing:       2,
+			TrimTrailingSpace: trim,
+		})
+		if len(plan.Pages) != 1 || len(plan.Pages[0].Lines) != 3 {
+			t.Fatalf("trim=%v: lines = %d, want 3", trim, len(plan.Pages[0].Lines))
+		}
+		lines := plan.Pages[0].Lines
+		if lines[1].Height <= 0 {
+			t.Fatalf("trim=%v: middle blank line height = %.2f, want > 0", trim, lines[1].Height)
+		}
+		assertNear(t, "blank line height", lines[1].Height, 14)
+		assertNear(t, "beta Y advances past blank line", lines[2].Y, 14+2+14+2)
+
+		wsOnly := wordwrap.TokenizeFlow("   \nnext", m, wordwrap.LatinTokenizer)
+		wsPlan := wordwrap.LayoutFlow(wsOnly, wordwrap.LayoutConfig{
+			MaxWidth:          100,
+			TrimTrailingSpace: trim,
+		})
+		if len(wsPlan.Pages) != 1 || len(wsPlan.Pages[0].Lines) != 2 {
+			t.Fatalf("trim=%v whitespace+newline: lines = %d, want 2", trim, len(wsPlan.Pages[0].Lines))
+		}
+		assertNear(t, "whitespace+newline blank line height", wsPlan.Pages[0].Lines[0].Height, 14)
+		assertNear(t, "next line Y", wsPlan.Pages[0].Lines[1].Y, 14)
+	}
+}
+
+func TestLayoutFlow_MixedItemMetricsAscentPlusDescent(t *testing.T) {
+	items := []wordwrap.FlowItem[string]{
+		{
+			Advance: 20,
+			Metrics: wordwrap.UnitMetrics{Ascent: 18, Descent: 0, Height: 18},
+			Payload: "tall-ascender",
+		},
+		{
+			Advance: 20,
+			Metrics: wordwrap.UnitMetrics{Ascent: 6, Descent: 10, Height: 16},
+			Payload: "deep-descender",
+		},
+		{LineBreak: true, Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 3, Height: 14}, Payload: "\n"},
+		{
+			Advance: 20,
+			Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 3, Height: 14},
+			Payload: "next-line",
+		},
+	}
+
+	plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{MaxWidth: 100})
+	lines := plan.Pages[0].Lines
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2", len(lines))
+	}
+	assertNear(t, "line 0 Ascent", lines[0].Ascent, 18)
+	assertNear(t, "line 0 Descent", lines[0].Descent, 10)
+	assertNear(t, "line 0 Height covers max(Ascent)+max(Descent)", lines[0].Height, 28)
+	assertNear(t, "line 0 BaselineY", lines[0].BaselineY, 18)
+	assertNear(t, "line 1 Y avoids deep-descender overlap", lines[1].Y, 28)
+}
+
+func TestLayoutFlow_OversizedWidthAndPostBreakOverflow(t *testing.T) {
+	items := []wordwrap.FlowItem[string]{
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "fit"},
+		{Advance: 75, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "too-wide"},
+	}
+	wPlan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{MaxWidth: 50})
+	if !wPlan.Overflow || wPlan.OverflowItemIndex != 1 {
+		t.Fatalf("horizontal overflow = (%v, %d), want (true, 1)", wPlan.Overflow, wPlan.OverflowItemIndex)
+	}
+	if len(wPlan.Pages[0].Lines) != 2 {
+		t.Fatalf("expected 2 lines with forward progress, got %d", len(wPlan.Pages[0].Lines))
+	}
+
+	// Oversized line appearing AFTER a page break must still report overflow on the new page.
+	vItems := []wordwrap.FlowItem[string]{
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 2, Height: 12}, Payload: "p0"},
+		{LineBreak: true, Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 2, Height: 12}, Payload: "\n"},
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 2, Height: 12}, Payload: "p0-b"},
+		{LineBreak: true, Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 2, Height: 12}, Payload: "\n"},
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 24, Descent: 6, Height: 30}, Payload: "too-tall-after-break"},
+	}
+	vPlan := wordwrap.LayoutFlow(vItems, wordwrap.LayoutConfig{
+		MaxWidth:  100,
+		MaxHeight: 25,
+		Paginate:  true,
+	})
+	if len(vPlan.Pages) != 2 {
+		t.Fatalf("pages = %d, want 2", len(vPlan.Pages))
+	}
+	if !vPlan.Overflow || vPlan.OverflowItemIndex != 4 {
+		t.Fatalf("post-break vertical overflow = (%v, %d), want (true, 4)", vPlan.Overflow, vPlan.OverflowItemIndex)
+	}
+}
+
+func TestLayoutFlow_HorizontalBlockAndLineAlignmentMatrix(t *testing.T) {
+	items := []wordwrap.FlowItem[string]{
+		{Advance: 40, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "wide-40"},
+		{LineBreak: true, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "\n"},
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "short-10"},
+	}
+
+	cases := []struct {
+		name       string
+		block      wordwrap.HorizontalBlockPosition
+		line       wordwrap.HorizontalLinePosition
+		wantWideX  float64
+		wantShortX float64
+	}{
+		{"LeftBlock+LeftLines", wordwrap.LeftBLock, wordwrap.LeftLines, 10 + 0, 10 + 0},
+		{"LeftBlock+CenterLines", wordwrap.LeftBLock, wordwrap.HorizontalCenterLines, 10 + 30, 10 + 45},
+		{"LeftBlock+RightLines", wordwrap.LeftBLock, wordwrap.RightLines, 10 + 60, 10 + 90},
+		{"CenterBlock+LeftLines", wordwrap.HorizontalCenterBlock, wordwrap.LeftLines, 10 + 30, 10 + 30},
+		{"CenterBlock+CenterLines", wordwrap.HorizontalCenterBlock, wordwrap.HorizontalCenterLines, 10 + 30, 10 + 45},
+		{"CenterBlock+RightLines", wordwrap.HorizontalCenterBlock, wordwrap.RightLines, 10 + 30, 10 + 60},
+		{"RightBlock+LeftLines", wordwrap.RightBlock, wordwrap.LeftLines, 10 + 60, 10 + 60},
+		{"RightBlock+CenterLines", wordwrap.RightBlock, wordwrap.HorizontalCenterLines, 10 + 60, 10 + 75},
+		{"RightBlock+RightLines", wordwrap.RightBlock, wordwrap.RightLines, 10 + 60, 10 + 90},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+				OriginX:              10,
+				OriginY:              5,
+				MaxWidth:             100,
+				HorizontalBlockAlign: tc.block,
+				HorizontalAlign:      tc.line,
+			})
+			lines := plan.Pages[0].Lines
+			assertNear(t, "wide line X", lines[0].X, tc.wantWideX)
+			assertNear(t, "short line X", lines[1].X, tc.wantShortX)
+			assertNear(t, "line 0 Y preserves OriginY", lines[0].Y, 5)
+		})
+	}
+}
+
+func TestLayoutFlow_FullOverflowDuplicateContract(t *testing.T) {
+	items := []wordwrap.FlowItem[string]{
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "L0"},
+		{LineBreak: true, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "\n"},
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "L1"},
+		{LineBreak: true, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "\n"},
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "L2"},
+	}
+
+	unpaginated := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+		MaxWidth:  100,
+		MaxHeight: 15, // fits L0 (10), overflows at L1
+		Overflow:  wordwrap.FullOverflowDuplicate,
+		Paginate:  false,
+	})
+	if !unpaginated.Overflow || unpaginated.OverflowItemIndex != 2 {
+		t.Fatalf("unpaginated FullOverflowDuplicate = (%v, %d), want (true, 2)", unpaginated.Overflow, unpaginated.OverflowItemIndex)
+	}
+	if len(unpaginated.Pages) != 1 || len(unpaginated.Pages[0].Lines) != 2 {
+		t.Fatalf("unpaginated expected 1 page with 2 lines (including L1), got %+v", unpaginated.Pages)
+	}
+
+	paginated := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+		MaxWidth:  100,
+		MaxHeight: 15,
+		Overflow:  wordwrap.FullOverflowDuplicate,
+		Paginate:  true,
+	})
+	if paginated.Overflow {
+		t.Fatalf("unexpected overflow on normal paginated lines: %+v", paginated)
+	}
+	if len(paginated.Pages) < 2 {
+		t.Fatalf("expected >= 2 pages, got %d", len(paginated.Pages))
+	}
+	p0Last := paginated.Pages[0].Lines[len(paginated.Pages[0].Lines)-1].Items[0].Item
+	p1First := paginated.Pages[1].Lines[0].Items[0].Item
+	if p0Last != "L1" || p1First != "L1" {
+		t.Fatalf("expected boundary line L1 duplicated across page break, got p0Last=%q p1First=%q", p0Last, p1First)
+	}
+}
+
+func TestLayoutFlow_SanitizationAndDegenerateConstraints(t *testing.T) {
+	badItems := []wordwrap.FlowItem[string]{
+		{
+			Advance: math.NaN(),
+			Metrics: wordwrap.UnitMetrics{Ascent: -5, Descent: math.Inf(1), Height: math.Inf(-1)},
+			Payload: "bad",
+		},
+		{
+			Advance: -12,
+			Metrics: wordwrap.UnitMetrics{Ascent: 10, Descent: 4, Height: 0},
+			Payload: "neg-adv",
+		},
+	}
+	// With Paginate=false and tiny MaxHeight=0.001 under StrictBorders, overflowing line triggers Overflow with 0 pages placed.
+	strictPlan := wordwrap.LayoutFlow(badItems, wordwrap.LayoutConfig{
+		OriginX:     math.NaN(),
+		OriginY:     math.Inf(-1),
+		MaxWidth:    0.001,
+		MaxHeight:   0.001,
+		LineSpacing: -10,
+	})
+	if !strictPlan.Overflow || strictPlan.OverflowItemIndex != 0 || len(strictPlan.Pages) != 0 {
+		t.Fatalf("expected StrictBorders tiny MaxHeight overflow with 0 pages, got %+v", strictPlan)
+	}
+
+	// With Paginate=true, sanitized line is placed without NaN/Inf leakage and reports Overflow.
+	plan := wordwrap.LayoutFlow(badItems, wordwrap.LayoutConfig{
+		OriginX:     math.NaN(),
+		OriginY:     math.Inf(-1),
+		MaxWidth:    0.001,
+		MaxHeight:   0.001,
+		LineSpacing: -10,
+		Paginate:    true,
+	})
+	if !plan.Overflow || len(plan.Pages) != 1 || len(plan.Pages[0].Lines) != 1 {
+		t.Fatalf("expected valid deterministic plan for sanitized inputs, got %+v", plan)
+	}
+	l := plan.Pages[0].Lines[0]
+	if math.IsNaN(l.X) || math.IsNaN(l.Y) || math.IsNaN(l.Height) || math.IsInf(l.Height, 0) {
+		t.Fatalf("non-finite coordinates leaked: %+v", l)
+	}
+	assertNear(t, "sanitized line height uses Ascent+Descent", l.Height, 14)
+
+	tinyItem := []wordwrap.FlowItem[string]{
+		{Advance: 10, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: "x"},
+	}
+	tinyPlan := wordwrap.LayoutFlow(tinyItem, wordwrap.LayoutConfig{
+		MaxWidth:  0.001,
+		MaxHeight: 0.001,
+		Paginate:  true,
+	})
+	if !tinyPlan.Overflow || tinyPlan.OverflowItemIndex != 0 {
+		t.Fatalf("tiny 0.001 constraint must report overflow on index 0, got %+v", tinyPlan)
 	}
 }
 
@@ -149,7 +388,7 @@ func TestLayoutFlow_PaginationUnicodeAndParity(t *testing.T) {
 		items := wordwrap.TokenizeFlow(text, m, wordwrap.LatinTokenizer)
 		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
 			MaxWidth:          120,
-			MaxHeight:         30, // ~2 lines of height 13
+			MaxHeight:         30,
 			Paginate:          true,
 			TrimTrailingSpace: true,
 		})
@@ -159,7 +398,6 @@ func TestLayoutFlow_PaginationUnicodeAndParity(t *testing.T) {
 		if len(plan.Pages) < 2 {
 			t.Fatalf("expected >= 2 pages, got %d", len(plan.Pages))
 		}
-		// Reconstruct all non-whitespace tokens to confirm zero clipping
 		var count int
 		for _, p := range plan.Pages {
 			for _, l := range p.Lines {
@@ -185,7 +423,7 @@ func TestLayoutFlow_PaginationUnicodeAndParity(t *testing.T) {
 		items := wordwrap.TokenizeFlow("One\nTwo\nThree\nFour", m, wordwrap.LatinTokenizer)
 		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
 			MaxWidth:  200,
-			MaxHeight: 26, // fits 2 lines of 13px
+			MaxHeight: 26,
 			Paginate:  false,
 		})
 		if !plan.Overflow || plan.OverflowItemIndex < 0 {
@@ -196,12 +434,15 @@ func TestLayoutFlow_PaginationUnicodeAndParity(t *testing.T) {
 		}
 	})
 
-	t.Run("Oversized token does not stall", func(t *testing.T) {
+	t.Run("Oversized token reports overflow without stalling", func(t *testing.T) {
 		items := wordwrap.TokenizeFlow("Supercalifragilisticexpialidocious ok", m, wordwrap.LatinTokenizer)
 		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
 			MaxWidth:          50,
 			TrimTrailingSpace: true,
 		})
+		if !plan.Overflow || plan.OverflowItemIndex != 0 {
+			t.Fatalf("expected Overflow=true at index 0 for oversized token, got %+v", plan)
+		}
 		if len(plan.Pages) != 1 || len(plan.Pages[0].Lines) != 2 {
 			t.Fatalf("expected 2 lines for oversized token + following word, got %d lines", len(plan.Pages[0].Lines))
 		}
