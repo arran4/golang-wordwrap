@@ -20,8 +20,34 @@ import (
 	"golang.org/x/image/font/gofont/gosmallcaps"
 	"golang.org/x/image/font/gofont/gosmallcapsitalic"
 	"golang.org/x/image/font/inconsolata"
+	"golang.org/x/image/font/opentype"
 )
 
+// GetOpenTypeFace creates a font.Face from an OpenType/TrueType font using golang.org/x/image/font/opentype.
+func GetOpenTypeFace(fontsize, dpi float64, f *opentype.Font) (font.Face, error) {
+	return opentype.NewFace(f, &opentype.FaceOptions{
+		Size:    fontsize,
+		DPI:     dpi,
+		Hinting: font.HintingFull,
+	})
+}
+
+// OpenOpenTypeFont parses a named built-in font using golang.org/x/image/font/opentype.
+func OpenOpenTypeFont(name string) (*opentype.Font, error) {
+	b, err := FontByName(name)
+	if err != nil {
+		return nil, fmt.Errorf("font open error: %w", err)
+	}
+	f, err := opentype.Parse(b)
+	if err != nil {
+		return nil, fmt.Errorf("font load error: %w", err)
+	}
+	return f, nil
+}
+
+// GetFontFace creates a font.Face from a *truetype.Font.
+//
+// Deprecated: Prefer GetOpenTypeFace with golang.org/x/image/font/opentype.
 func GetFontFace(fontsize float64, dpi float64, gr *truetype.Font) font.Face {
 	return truetype.NewFace(gr, &truetype.Options{
 		Size: fontsize,
@@ -32,6 +58,8 @@ func GetFontFace(fontsize float64, dpi float64, gr *truetype.Font) font.Face {
 // OpenFont loads a TrueType font by name.
 // Note: This currently only supports TrueType fonts provided by the gofont packages.
 // Bitmap fonts like basicfont or inconsolata cannot be returned as *truetype.Font.
+//
+// Deprecated: Prefer OpenOpenTypeFont and golang.org/x/image/font/opentype.
 func OpenFont(name string) (*truetype.Font, error) {
 	b, err := FontByName(name)
 	if err != nil {
@@ -45,8 +73,8 @@ func OpenFont(name string) (*truetype.Font, error) {
 }
 
 // GetFace returns a font.Face for the given font name.
-// This supports both TrueType fonts (scaled to the given size and DPI)
-// and bitmap fonts (which ignore size and DPI).
+// This supports both TrueType/OpenType fonts (scaled to the given size and DPI
+// via golang.org/x/image/font/opentype) and bitmap fonts (which ignore size and DPI).
 func GetFace(name string, fontsize float64, dpi float64) (font.Face, error) {
 	// First check for bitmap fonts
 	switch name {
@@ -58,12 +86,11 @@ func GetFace(name string, fontsize float64, dpi float64) (font.Face, error) {
 		return inconsolata.Regular8x16, nil
 	}
 
-	// Try to load as TrueType
-	gr, err := OpenFont(name)
+	f, err := OpenOpenTypeFont(name)
 	if err != nil {
 		return nil, err
 	}
-	return GetFontFace(fontsize, dpi, gr), nil
+	return GetOpenTypeFace(fontsize, dpi, f)
 }
 
 func FontByName(name string) ([]byte, error) {

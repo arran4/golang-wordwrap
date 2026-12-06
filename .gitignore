@@ -3,3 +3,6 @@
 /*.png
 /wordwrap
 coverage.out
+/docs/public/
+/docs/resources/
+/docs/.hugo_build.lock

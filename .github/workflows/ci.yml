@@ -200,7 +200,9 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Test
-        run: go test ./... -v
+        run: |
+          go test ./... -v
+          go build -o /dev/null ./examples/...
 
   go-vet:
     name: Go vet
@@ -214,6 +216,47 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: go vet ./...
+
+  docs-build:
+    name: Build Hugo documentation
+    needs: [route, discover]
+    if: ${{ needs.route.outputs.run_code_checks == 'true' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.158.0'
+          extended: true
+      - name: Build site
+        run: hugo --source docs --minify --baseURL 'https://arran4.github.io/golang-wordwrap/'
+      - name: Verify built site
+        run: python3 docs/scripts/verify-site.py
+      - name: Upload Pages artifact
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private == false }}
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./docs/public
+
+  docs-deploy:
+    name: Deploy GitHub Pages
+    needs: [docs-build]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy site
+        id: deployment
+        uses: actions/deploy-pages@v5
 
   autofix:
     name: Auto-format and open PR
