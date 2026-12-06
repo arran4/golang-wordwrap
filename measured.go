@@ -445,7 +445,6 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 				}
 				if cfg.Overflow == FullOverflowDuplicate {
 					curPageLines = append(curPageLines, lb)
-					curH += stepH
 				}
 				break
 			}
