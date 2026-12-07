@@ -1,6 +1,7 @@
 package wordwrap_test
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"testing"
@@ -465,4 +466,116 @@ func TestLayoutFlow_PaginationUnicodeAndParity(t *testing.T) {
 			t.Fatalf("line count mismatch: LayoutFlow=%d vs TextToRect=%d", len(plan.Pages[0].Lines), len(lines))
 		}
 	})
+}
+
+func makeBenchmarkFlowItems(n int, withTrailingSpaces int) []wordwrap.FlowItem[string] {
+	tall := wordwrap.UnitMetrics{Ascent: 18, Descent: 2, Height: 20}
+	deep := wordwrap.UnitMetrics{Ascent: 6, Descent: 12, Height: 18}
+	items := make([]wordwrap.FlowItem[string], 0, n+withTrailingSpaces)
+	for i := 0; i < n; i++ {
+		if i%2 == 1 {
+			items = append(items, wordwrap.FlowItem[string]{
+				Advance:    4,
+				Metrics:    tall,
+				Whitespace: true,
+				Payload:    " ",
+			})
+			continue
+		}
+		m := tall
+		if i%4 == 0 {
+			m = deep
+		}
+		items = append(items, wordwrap.FlowItem[string]{
+			Advance: 10,
+			Metrics: m,
+			Payload: "word",
+		})
+	}
+	for i := 0; i < withTrailingSpaces; i++ {
+		items = append(items, wordwrap.FlowItem[string]{
+			Advance:    4,
+			Metrics:    tall,
+			Whitespace: true,
+			Payload:    " ",
+		})
+	}
+	return items
+}
+
+func TestLayoutFlow_IncrementalLongLineMetrics(t *testing.T) {
+	items := makeBenchmarkFlowItems(2000, 3)
+
+	unbounded := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+		MaxWidth:          0,
+		TrimTrailingSpace: false,
+	})
+	if len(unbounded.Pages) != 1 || len(unbounded.Pages[0].Lines) != 1 {
+		t.Fatalf("expected 1 unbounded line, got %+v", unbounded.Pages)
+	}
+	line := unbounded.Pages[0].Lines[0]
+	// 1000 words * 10 + 1000 spaces * 4 + 3 trailing spaces * 4 = 14012
+	assertNear(t, "unbounded long line width", line.Width, 14012)
+	assertNear(t, "unbounded mixed ascent", line.Ascent, 18)
+	assertNear(t, "unbounded mixed descent", line.Descent, 12)
+	assertNear(t, "unbounded mixed height (maxAscent+maxDescent)", line.Height, 30)
+	if len(line.Items) != 2003 {
+		t.Fatalf("expected 2003 items without trimming, got %d", len(line.Items))
+	}
+
+	trimmed := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+		MaxWidth:          0,
+		TrimTrailingSpace: true,
+	})
+	if len(trimmed.Pages) != 1 || len(trimmed.Pages[0].Lines) != 1 {
+		t.Fatalf("expected 1 trimmed line, got %+v", trimmed.Pages)
+	}
+	tline := trimmed.Pages[0].Lines[0]
+	// Last item of 2000 (index 1999) is also a space (i%2==1), plus 3 trailing spaces => 4 spaces trimmed (16px)
+	assertNear(t, "trimmed long line width", tline.Width, 13996)
+	assertNear(t, "trimmed mixed ascent", tline.Ascent, 18)
+	assertNear(t, "trimmed mixed descent", tline.Descent, 12)
+	assertNear(t, "trimmed mixed height", tline.Height, 30)
+	if len(tline.Items) != 1999 {
+		t.Fatalf("expected 1999 items after trimming trailing whitespace, got %d", len(tline.Items))
+	}
+}
+
+func BenchmarkLayoutFlow_LongLine(b *testing.B) {
+	sizes := []int{100, 1000, 5000}
+	for _, n := range sizes {
+		b.Run(fmt.Sprintf("UnboundedWidth/N=%d", n), func(b *testing.B) {
+			items := makeBenchmarkFlowItems(n, 0)
+			cfg := wordwrap.LayoutConfig{MaxWidth: 0, TrimTrailingSpace: false}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				plan := wordwrap.LayoutFlow(items, cfg)
+				if len(plan.Pages) == 0 {
+					b.Fatal("empty plan")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("UnboundedWidth_TrimTrailing/N=%d", n), func(b *testing.B) {
+			items := makeBenchmarkFlowItems(n, 4)
+			cfg := wordwrap.LayoutConfig{MaxWidth: 0, TrimTrailingSpace: true}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				plan := wordwrap.LayoutFlow(items, cfg)
+				if len(plan.Pages) == 0 {
+					b.Fatal("empty plan")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("BoundedLongLines/N=%d", n), func(b *testing.B) {
+			items := makeBenchmarkFlowItems(n, 0)
+			cfg := wordwrap.LayoutConfig{MaxWidth: 2000, TrimTrailingSpace: true}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				plan := wordwrap.LayoutFlow(items, cfg)
+				if len(plan.Pages) == 0 {
+					b.Fatal("empty plan")
+				}
+			}
+		})
+	}
 }

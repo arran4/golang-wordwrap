@@ -299,6 +299,23 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 		}
 	}
 
+	appendItem := func(lb *flowLineBuilder, idx int, it FlowItem[T]) {
+		lb.indices = append(lb.indices, idx)
+		lb.width += it.Advance
+		if it.Metrics.Ascent > lb.ascent {
+			lb.ascent = it.Metrics.Ascent
+		}
+		if it.Metrics.Descent > lb.descent {
+			lb.descent = it.Metrics.Descent
+		}
+		if h := it.Metrics.EffectiveHeight(); h > lb.height {
+			lb.height = h
+		}
+		if span := lb.ascent + lb.descent; span > lb.height {
+			lb.height = span
+		}
+	}
+
 	recalcLine := func(lb *flowLineBuilder) {
 		lb.width = 0
 		lb.ascent = 0
@@ -328,6 +345,7 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 	}
 
 	finalizeLine := func(lb *flowLineBuilder) {
+		trimmed := false
 		if cfg.TrimTrailingSpace {
 			var trimmedFallback UnitMetrics
 			for len(lb.indices) > 0 {
@@ -335,6 +353,7 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 				if !norm[lastIdx].Whitespace || norm[lastIdx].LineBreak {
 					break
 				}
+				trimmed = true
 				if trimmedFallback.EffectiveHeight() == 0 {
 					trimmedFallback = norm[lastIdx].Metrics
 				}
@@ -344,7 +363,17 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 				lb.blankMetrics = trimmedFallback
 			}
 		}
-		recalcLine(lb)
+		if trimmed {
+			recalcLine(lb)
+		} else if len(lb.indices) == 0 && lb.explicitBreak {
+			lb.width = 0
+			lb.ascent = lb.blankMetrics.Ascent
+			lb.descent = lb.blankMetrics.Descent
+			lb.height = lb.blankMetrics.EffectiveHeight()
+			if span := lb.ascent + lb.descent; span > lb.height {
+				lb.height = span
+			}
+		}
 		if maxWidth > 0 && len(lb.indices) > 0 && lb.width > maxWidth+layoutEpsilon {
 			markOverflow(lb.indices[0])
 		}
@@ -359,7 +388,6 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 			cur.breakItemIdx = idx
 			cur.blankMetrics = it.Metrics
 			if len(cur.indices) > 0 && cur.blankMetrics.EffectiveHeight() == 0 {
-				recalcLine(&cur)
 				cur.blankMetrics = UnitMetrics{Ascent: cur.ascent, Descent: cur.descent, Height: cur.height}
 			}
 			finalizeLine(&cur)
@@ -377,8 +405,7 @@ func LayoutFlow[T any](items []FlowItem[T], cfg LayoutConfig) LayoutPlan[T] {
 				continue
 			}
 		}
-		cur.indices = append(cur.indices, idx)
-		recalcLine(&cur)
+		appendItem(&cur, idx, it)
 	}
 	if len(cur.indices) > 0 {
 		finalizeLine(&cur)
