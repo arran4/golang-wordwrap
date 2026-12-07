@@ -40,3 +40,10 @@ face, err := util.GetOpenTypeFace(14, 96, otf)
 1. Implement `BoxConfigAdder` / `FoldConfigAdder` instead of relying on package-private methods.
 2. Implement `PostBoxOptionAdder` on custom boxers so `wordwrap.BoxBox` applies cleanly.
 3. Delegate `TextToSpecs` to `wordwrap.LayoutToSpecs(w, opts...)` via `SpecLayoutWrapper` and expose `Reset()`.
+
+## Rich-Text Transition Boundary (`#49` Compatibility Policy)
+
+The `v0.1.0` cycle is strictly additive with **zero breaking removals**:
+
+- **Permanently in `golang-wordwrap`:** Plain/core wrapping (`SimpleWrapper`, `SimpleBoxer`, `SimpleFolder`), capability interfaces (`BoxConfigAdder`, `FoldConfigAdder`, `PostBoxOptionAdder`, `SpecLayoutWrapper`), generic constraint solving (`LayoutToSpecs`), backend-neutral flow layout (`TokenizeFlow`, `LayoutFlow`), `RowBox`/`MinSizeBox`/`LineBreakBox`, alignment/overflow/pagination modes, and `DrawOption` / `BoxPositionStats`.
+- **Staged future migration target (`golang-rich-text`):** Styled spans, inline images, text decorations, and rich documents have dedicated replacements in `github.com/arran4/golang-rich-text/richtext` (`NewRichWrapper`, `RichBoxer`, `TextColor`, `BgColor`, `Underline`, `Strikethrough`, `Group`, `Container`, `ImageContent`, `DecorationBox`, `AlignedBox`) and `github.com/arran4/golang-rich-text/document` (`Document`, `LayoutDocument`). Legacy rich helpers in `golang-wordwrap` remain supported throughout the transition period until downstream consumers verify parity against published `golang-rich-text` releases.
