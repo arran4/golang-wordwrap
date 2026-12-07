@@ -976,8 +976,20 @@ func (ib *IDBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 	ib.Box.DrawBox(i, y, dc)
 }
 
+func (ib *IDBox) turnOnBox() {
+	enableBoxBorder(ib.Box)
+}
+
+// TurnOnBox enables drawing a box around the inner box.
+func (ib *IDBox) TurnOnBox() {
+	ib.turnOnBox()
+}
+
 // Interface enforcement
-var _ Box = (*IDBox)(nil)
+var (
+	_ Box              = (*IDBox)(nil)
+	_ BoxBorderEnabler = (*IDBox)(nil)
+)
 
 // ImageBox is a box that contains an image
 type ImageBox struct {

@@ -181,3 +181,109 @@ func TestSimpleBoxerPostBoxOptionWorks(t *testing.T) {
 		t.Fatalf("custom AddPostBoxOption hook invoked %d times, want 1", len(seen))
 	}
 }
+
+type customFitterOption struct {
+	called     *bool
+	setIgnoreY bool
+}
+
+func (o customFitterOption) Apply(fc *wordwrap.FitterConfig) {
+	if o.called != nil {
+		*o.called = true
+	}
+	fc.IgnoreY = o.setIgnoreY
+}
+
+type customDrawOption struct {
+	called *bool
+}
+
+func (o customDrawOption) Apply(dc *wordwrap.DrawConfig) {
+	if o.called != nil {
+		*o.called = true
+	}
+	prev := dc.BoxDrawMap
+	dc.BoxDrawMap = func(box wordwrap.Box, cfg *wordwrap.DrawConfig, stats *wordwrap.BoxPositionStats) wordwrap.Box {
+		if prev != nil {
+			box = prev(box, cfg, stats)
+		}
+		return box
+	}
+}
+
+type customPositionedLine struct {
+	customLine
+	drawnAt *image.Point
+}
+
+func (l *customPositionedLine) GetHorizontalLinePosition() wordwrap.HorizontalLinePosition {
+	return l.hpos
+}
+
+func (l *customPositionedLine) DrawLine(img wordwrap.Image, opts ...wordwrap.DrawOption) error {
+	dc := wordwrap.NewDrawConfig(opts...)
+	if dc.BoxDrawMap != nil {
+		dc.BoxDrawMap(&customBox{}, dc, &wordwrap.BoxPositionStats{})
+	}
+	if l.drawnAt != nil {
+		*l.drawnAt = img.Bounds().Min
+	}
+	return nil
+}
+
+type customIdentifiedBox struct {
+	customBox
+	id string
+}
+
+func (b *customIdentifiedBox) ID() interface{} { return b.id }
+
+func TestCustomFitterDrawPositionerAndIdentifier(t *testing.T) {
+	// Custom FitterOption invoked by TextToRect.
+	fitterCalled := false
+	sw := wordwrap.NewSimpleWrapper([]*wordwrap.Content{
+		wordwrap.NewContent("Line1\nLine2\nLine3\nLine4"),
+	}, basicfont.Face7x13)
+	lines, _, err := sw.TextToRect(image.Rect(0, 0, 120, 100), customFitterOption{called: &fitterCalled, setIgnoreY: true})
+	if err != nil {
+		t.Fatalf("TextToRect with custom FitterOption failed: %v", err)
+	}
+	if !fitterCalled {
+		t.Fatalf("expected custom FitterOption.Apply to be called")
+	}
+	if len(lines) != 4 {
+		t.Fatalf("expected all 4 lines, got %d", len(lines))
+	}
+
+	// Custom HorizontalLinePositioner + custom DrawOption in RenderLines.
+	var drawnAt image.Point
+	var drawOptCalled bool
+	ln := &customPositionedLine{
+		customLine: customLine{hpos: wordwrap.RightLines},
+		drawnAt:    &drawnAt,
+	}
+	canvas := image.NewRGBA(image.Rect(0, 0, 100, 40))
+	if err := sw.RenderLines(canvas, []wordwrap.Line{ln}, image.Point{}, customDrawOption{called: &drawOptCalled}); err != nil {
+		t.Fatalf("RenderLines failed: %v", err)
+	}
+	if !drawOptCalled {
+		t.Fatalf("expected custom DrawOption.Apply to be called")
+	}
+	// RightLines in width 100 for 10px wide line places min X near 90.
+	if drawnAt.X != 90 {
+		t.Fatalf("expected custom HorizontalLinePositioner RightLines offset at X=90, got %d", drawnAt.X)
+	}
+
+	// Custom Identifier + DecorationBox / IDBox TurnOnBox propagation.
+	idBox := &customIdentifiedBox{id: "btn-1"}
+	wrappedID := &wordwrap.IDBox{Box: idBox}
+	decorated := wordwrap.NewDecorationBox(wrappedID, fixed.Rectangle26_6{}, fixed.Rectangle26_6{}, nil, wordwrap.BgPositioningZeroed)
+	wordwrap.BoxBox.ApplyBoxConfig(decorated)
+	if !idBox.boxOn {
+		t.Fatalf("expected TurnOnBox to propagate through DecorationBox -> IDBox -> customBox")
+	}
+	var ident wordwrap.Identifier = idBox
+	if ident.ID() != "btn-1" {
+		t.Fatalf("Identifier.ID() = %v, want btn-1", ident.ID())
+	}
+}
