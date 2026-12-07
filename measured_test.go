@@ -3,8 +3,11 @@ package wordwrap_test
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
+	"strings"
 	"testing"
+	"unicode"
 
 	wordwrap "github.com/arran4/golang-wordwrap"
 	"golang.org/x/image/font"
@@ -578,4 +581,229 @@ func BenchmarkLayoutFlow_LongLine(b *testing.B) {
 			}
 		})
 	}
+}
+
+type externalSpecOption struct {
+	width int
+	bg    color.Color
+}
+
+func (o externalSpecOption) ApplySpec(c *wordwrap.SpecConfig) {
+	c.WidthFn = wordwrap.Fixed(o.width)
+	c.PageBackground = o.bg
+}
+
+type externalSpecLine struct {
+	rect image.Rectangle
+}
+
+func (l *externalSpecLine) Size() image.Rectangle                                 { return l.rect }
+func (l *externalSpecLine) DrawLine(wordwrap.Image, ...wordwrap.DrawOption) error { return nil }
+func (l *externalSpecLine) Boxes() []wordwrap.Box                                 { return nil }
+func (l *externalSpecLine) TextValue() string                                     { return "line" }
+func (l *externalSpecLine) YValue() int                                           { return l.rect.Dy() }
+func (l *externalSpecLine) PopSpaceFor(*wordwrap.SimpleFolder, image.Rectangle, wordwrap.Box) (int, error) {
+	return 0, nil
+}
+func (l *externalSpecLine) SetStats(int, int, int, int) {}
+
+type externalSpecWrapper struct {
+	resets int
+	rects  []image.Rectangle
+}
+
+func (w *externalSpecWrapper) Reset() { w.resets++ }
+func (w *externalSpecWrapper) TextToRect(r image.Rectangle, _ ...wordwrap.FitterOption) ([]wordwrap.Line, image.Point, error) {
+	w.rects = append(w.rects, r)
+	if r.Dx() < 150 {
+		// Force wrap into 3 lines totaling height 45
+		return []wordwrap.Line{
+			&externalSpecLine{rect: image.Rect(0, 0, r.Dx(), 15)},
+			&externalSpecLine{rect: image.Rect(0, 15, r.Dx(), 30)},
+			&externalSpecLine{rect: image.Rect(0, 30, r.Dx(), 45)},
+		}, image.Pt(r.Dx(), 45), nil
+	}
+	return []wordwrap.Line{
+		&externalSpecLine{rect: image.Rect(0, 0, 220, 15)},
+	}, image.Pt(220, 15), nil
+}
+
+type fallbackCJKMeasurer struct {
+	latinMM float64
+	cjkMM   float64
+	metrics wordwrap.UnitMetrics
+}
+
+func (m fallbackCJKMeasurer) Measure(text string) (float64, wordwrap.UnitMetrics) {
+	total := 0.0
+	for _, r := range text {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) || r == '。' {
+			total += m.cjkMM
+		} else {
+			total += m.latinMM
+		}
+	}
+	return total, m.metrics
+}
+
+func isCJKOrPunct(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) || r == 'ー' || r == '、' || r == '。'
+}
+
+func cjkPerRuneTokenizer(text []rune) (int, []rune, int) {
+	if len(text) == 0 {
+		return 0, nil, wordwrap.RNIL
+	}
+	r := text[0]
+	if wordwrap.IsCR(r) || wordwrap.IsLF(r) {
+		return wordwrap.LatinTokenizer(text)
+	}
+	if isCJKOrPunct(r) {
+		return 1, text[:1], wordwrap.RSimpleBox
+	}
+	n := 0
+	for n < len(text) && !wordwrap.IsCR(text[n]) && !wordwrap.IsLF(text[n]) && !wordwrap.IsSpaceButNotCRLF(text[n]) && !isCJKOrPunct(text[n]) {
+		n++
+	}
+	if n == 0 {
+		return wordwrap.LatinTokenizer(text)
+	}
+	return n, text[:n], wordwrap.RSimpleBox
+}
+
+func preformattedTokenizer(text []rune) (int, []rune, int) {
+	if len(text) == 0 {
+		return 0, nil, wordwrap.RNIL
+	}
+	r := text[0]
+	if r == '\r' && len(text) > 1 && text[1] == '\n' {
+		return 2, text[:2], wordwrap.RCRLF
+	}
+	if r == '\n' || r == '\r' {
+		return 1, text[:1], wordwrap.RCRLF
+	}
+	if r == '\t' || r == ' ' {
+		return 1, text[:1], wordwrap.RSimpleBox
+	}
+	n := 0
+	for n < len(text) && text[n] != '\n' && text[n] != '\r' && text[n] != '\t' && text[n] != ' ' {
+		n++
+	}
+	return n, text[:n], wordwrap.RSimpleBox
+}
+
+func TestLayoutFlow_ExternalImplementationsAndDownstreamContracts(t *testing.T) {
+	t.Run("External SpecLayoutWrapper and SpecOption with LayoutToSpecs", func(t *testing.T) {
+		w := &externalSpecWrapper{}
+		bg := color.RGBA{240, 240, 245, 255}
+		res, err := wordwrap.LayoutToSpecs(
+			w,
+			externalSpecOption{width: 120, bg: bg},
+			wordwrap.Padding(10, nil),
+			wordwrap.Height(wordwrap.Fixed(40)),
+		)
+		if err != nil {
+			t.Fatalf("LayoutToSpecs failed: %v", err)
+		}
+		if w.resets != 3 {
+			t.Fatalf("expected 3 resets across measure/width/clipped-height passes, got %d", w.resets)
+		}
+		if res.PageSize != image.Pt(120, 40) {
+			t.Fatalf("PageSize = %v, want (120, 40)", res.PageSize)
+		}
+		if res.ContentStart != image.Pt(10, 10) {
+			t.Fatalf("ContentStart = %v, want (10, 10)", res.ContentStart)
+		}
+		if res.PageBackground != bg {
+			t.Fatalf("PageBackground mismatch: got %v", res.PageBackground)
+		}
+	})
+
+	t.Run("External TextMeasurer fallback with Japanese CJK Tokenizer in mm", func(t *testing.T) {
+		meas := fallbackCJKMeasurer{
+			latinMM: 1.8,
+			cjkMM:   3.2,
+			metrics: wordwrap.UnitMetrics{Ascent: 2.8, Descent: 0.7, Height: 3.8},
+		}
+		items := wordwrap.TokenizeFlow("パスワードを生成して安全に保管しましょう。", meas, cjkPerRuneTokenizer)
+		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+			MaxWidth:          20.0,
+			LineSpacing:       0.6,
+			TrimTrailingSpace: true,
+		})
+		if len(plan.Pages) != 1 || len(plan.Pages[0].Lines) < 3 {
+			t.Fatalf("expected >= 3 wrapped Japanese lines in 20mm, got %+v", plan.Pages)
+		}
+		var rebuilt strings.Builder
+		for _, ln := range plan.Pages[0].Lines {
+			if ln.Width > 20.0+1e-6 {
+				t.Fatalf("line width %v exceeds MaxWidth 20mm", ln.Width)
+			}
+			for _, it := range ln.Items {
+				rebuilt.WriteString(it.Item)
+			}
+		}
+		if rebuilt.String() != "パスワードを生成して安全に保管しましょう。" {
+			t.Fatalf("rebuilt text mismatch: got %q", rebuilt.String())
+		}
+	})
+
+	t.Run("Preformatted code block preserves indentation, tabs, and newlines", func(t *testing.T) {
+		meas := wordwrap.TextMeasurerFunc(func(s string) (float64, wordwrap.UnitMetrics) {
+			adv := 0.0
+			for _, r := range s {
+				if r == '\t' {
+					adv += 16
+				} else {
+					adv += 6
+				}
+			}
+			return adv, wordwrap.UnitMetrics{Ascent: 9, Descent: 3, Height: 12}
+		})
+		src := "\t  indented := true  \n    nextLine()"
+		items := wordwrap.TokenizeFlow(src, meas, preformattedTokenizer)
+		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
+			MaxWidth:          0,
+			TrimTrailingSpace: false,
+		})
+		if len(plan.Pages) != 1 || len(plan.Pages[0].Lines) != 2 {
+			t.Fatalf("expected 2 preformatted lines, got %+v", plan.Pages)
+		}
+		var line0 strings.Builder
+		for _, it := range plan.Pages[0].Lines[0].Items {
+			line0.WriteString(it.Item)
+		}
+		if line0.String() != "\t  indented := true  " {
+			t.Fatalf("preformatted line 0 corrupted: got %q", line0.String())
+		}
+		if plan.Pages[0].Lines[1].Items[0].X != 0 || plan.Pages[0].Lines[1].Items[4].X != 24 {
+			t.Fatalf("expected 4 leading spaces totaling 24 before 'nextLine()', got X=%v", plan.Pages[0].Lines[1].Items[4].X)
+		}
+	})
+
+	t.Run("Generic FlowItem inline objects mixed with text spans", func(t *testing.T) {
+		type inlineObj struct {
+			kind string
+			val  string
+		}
+		items := []wordwrap.FlowItem[inlineObj]{
+			{Advance: 20, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Payload: inlineObj{kind: "text", val: "See"}},
+			{Advance: 5, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Whitespace: true, Payload: inlineObj{kind: "space", val: " "}},
+			{Advance: 18, Metrics: wordwrap.UnitMetrics{Ascent: 14, Descent: 4, Height: 18}, Payload: inlineObj{kind: "icon", val: "badge"}},
+			{Advance: 5, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 2, Height: 10}, Whitespace: true, Payload: inlineObj{kind: "space", val: " "}},
+			{Advance: 25, Metrics: wordwrap.UnitMetrics{Ascent: 8, Descent: 6, Height: 14}, Payload: inlineObj{kind: "text", val: "below"}},
+		}
+		plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{OriginX: 10, OriginY: 20, MaxWidth: 200})
+		if len(plan.Pages) != 1 || len(plan.Pages[0].Lines) != 1 {
+			t.Fatalf("expected single line with mixed objects, got %+v", plan.Pages)
+		}
+		ln := plan.Pages[0].Lines[0]
+		assertNear(t, "mixed object line ascent", ln.Ascent, 14)
+		assertNear(t, "mixed object line descent", ln.Descent, 6)
+		assertNear(t, "mixed object line height", ln.Height, 20)
+		assertNear(t, "mixed object baselineY", ln.BaselineY, 34)
+		if ln.Items[2].Item.kind != "icon" || ln.Items[2].X != 35 || ln.Items[2].Y != 20 {
+			t.Fatalf("inline icon placement mismatch: %+v", ln.Items[2])
+		}
+	})
 }
