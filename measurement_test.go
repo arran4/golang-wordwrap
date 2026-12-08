@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"reflect"
 	"strings"
@@ -358,5 +359,149 @@ func BenchmarkMeasuredLongLine(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+type externalSpecOption struct {
+	width int
+	bg    color.Color
+}
+
+func (o externalSpecOption) ApplySpec(c *wordwrap.SpecConfig) {
+	c.WidthFn = wordwrap.Fixed(o.width)
+	c.PageBackground = o.bg
+}
+
+type externalSpecLine struct {
+	rect image.Rectangle
+}
+
+func (l *externalSpecLine) Size() image.Rectangle                                 { return l.rect }
+func (l *externalSpecLine) DrawLine(wordwrap.Image, ...wordwrap.DrawOption) error { return nil }
+func (l *externalSpecLine) Boxes() []wordwrap.Box                                 { return nil }
+func (l *externalSpecLine) TextValue() string                                     { return "line" }
+func (l *externalSpecLine) YValue() int                                           { return l.rect.Dy() }
+func (l *externalSpecLine) PopSpaceFor(*wordwrap.SimpleFolder, image.Rectangle, wordwrap.Box) (int, error) {
+	return 0, nil
+}
+func (l *externalSpecLine) SetStats(int, int, int, int) {}
+
+type externalSpecWrapper struct {
+	resets int
+	rects  []image.Rectangle
+}
+
+func (w *externalSpecWrapper) Reset() { w.resets++ }
+func (w *externalSpecWrapper) TextToRect(r image.Rectangle, _ ...wordwrap.FitterOption) ([]wordwrap.Line, image.Point, error) {
+	w.rects = append(w.rects, r)
+	if r.Dx() < 150 {
+		// Force wrap into 3 lines totaling height 45
+		return []wordwrap.Line{
+			&externalSpecLine{rect: image.Rect(0, 0, r.Dx(), 15)},
+			&externalSpecLine{rect: image.Rect(0, 15, r.Dx(), 30)},
+			&externalSpecLine{rect: image.Rect(0, 30, r.Dx(), 45)},
+		}, image.Pt(r.Dx(), 45), nil
+	}
+	return []wordwrap.Line{
+		&externalSpecLine{rect: image.Rect(0, 0, 220, 15)},
+	}, image.Pt(220, 15), nil
+}
+
+func TestExternalSpecLayoutWrapper(t *testing.T) {
+	w := &externalSpecWrapper{}
+	bg := color.RGBA{240, 240, 245, 255}
+	res, err := wordwrap.LayoutToSpecs(
+		w,
+		externalSpecOption{width: 120, bg: bg},
+		wordwrap.Padding(10, nil),
+		wordwrap.Height(wordwrap.Fixed(40)),
+	)
+	if err != nil {
+		t.Fatalf("LayoutToSpecs failed: %v", err)
+	}
+	if w.resets != 3 {
+		t.Fatalf("expected 3 resets across measure/width/clipped-height passes, got %d", w.resets)
+	}
+	if res.PageSize != image.Pt(120, 40) {
+		t.Fatalf("PageSize = %v, want (120, 40)", res.PageSize)
+	}
+	if res.ContentStart != image.Pt(10, 10) {
+		t.Fatalf("ContentStart = %v, want (10, 10)", res.ContentStart)
+	}
+	if res.PageBackground != bg {
+		t.Fatalf("PageBackground mismatch: got %v", res.PageBackground)
+	}
+}
+
+func TestMeasuredMultilingualWrapAndWhitespace(t *testing.T) {
+	const mm wordwrap.UnitScale = 1024
+	const sentence = "日本語の文字列を測定して折り返します。"
+	bounds, err := mm.Rectangle(5, 6, 20, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := font.Metrics{Ascent: fixedValue(t, mm, 2.8), Descent: fixedValue(t, mm, 0.7), Height: fixedValue(t, mm, 3.8)}
+	c := wordwrap.NewContent(sentence,
+		wordwrap.WithTokenizer(func(s []rune) (int, []rune, int) { return 1, s[:1], wordwrap.RSimpleBox }),
+		wordwrap.WithTextMeasurement(metrics(fixedValue(t, mm, 3.2), m)))
+	p := pageAt(t, wordwrap.NewSimpleWrapper([]*wordwrap.Content{c}, nil), bounds)
+	if p.More || p.OverflowX || p.OverflowY || len(p.Lines) < 3 {
+		t.Fatalf("expected at least three fully fitted Japanese lines: %+v", p)
+	}
+	var rebuilt strings.Builder
+	for _, line := range p.Lines {
+		if width := mm.Value(line.Bounds.Max.X - line.Bounds.Min.X); width > 20 {
+			t.Fatalf("line is too wide: %g mm", width)
+		}
+		for _, box := range line.Boxes {
+			if utf8.RuneCountInString(box.Box.TextValue()) != 1 {
+				t.Fatalf("expected one rune per box: %q", box.Box.TextValue())
+			}
+			rebuilt.WriteString(box.Box.TextValue())
+		}
+	}
+	if rebuilt.String() != sentence {
+		t.Fatalf("rebuilt text %q, want %q", rebuilt.String(), sentence)
+	}
+
+	spaceMetrics := font.Metrics{Ascent: fixed.I(9), Descent: fixed.I(3)}
+	code := wordwrap.NewContent("\t  first  \n    next",
+		wordwrap.WithTokenizer(func(s []rune) (int, []rune, int) {
+			if s[0] == '\n' {
+				return 1, s[:1], wordwrap.RCRLF
+			}
+			return 1, s[:1], wordwrap.RSimpleBox
+		}),
+		wordwrap.WithTextMeasurement(func(s string) (fixed.Int26_6, font.Metrics, error) {
+			if s == "\t" {
+				return fixed.I(16), spaceMetrics, nil
+			}
+			return fixed.I(6), spaceMetrics, nil
+		}))
+	p = pageAt(t, wordwrap.NewSimpleWrapper([]*wordwrap.Content{code}, nil), image.Rect(0, 0, 100, 30))
+	if len(p.Lines) != 2 || p.Lines[0].Line.TextValue() != "\t  first  \n" ||
+		p.Lines[1].Boxes[4].Bounds.Min.X != fixed.I(24) {
+		t.Fatalf("preformatted indentation or trailing whitespace changed: %+v", p)
+	}
+}
+
+func TestMeasuredDuplicatesOnlyTheBoundaryLine(t *testing.T) {
+	bounds := image.Rect(0, 0, 100, 18)
+	w := wordwrap.NewSimpleWrapper([]*wordwrap.Content{wordwrap.NewContent("first\nsecond\nthird")},
+		basicfont.Face7x13, wordwrap.YOverflow(wordwrap.FullOverflowDuplicate))
+	first := pageAt(t, w, bounds)
+	if first.Stalled || !first.More || !first.OverflowY || len(first.Lines) != 2 ||
+		first.Lines[1].Line.TextValue() != "second\n" {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+	second := pageAt(t, w, bounds)
+	if second.Stalled || !second.More || len(second.Lines) != 2 ||
+		second.Lines[0].Line.TextValue() != "second\n" || second.Lines[1].Line.TextValue() != "third" {
+		t.Fatalf("unexpected duplicated boundary: %+v", second)
+	}
+	third := pageAt(t, w, bounds)
+	if third.More || third.Stalled || third.OverflowY || len(third.Lines) != 1 ||
+		third.Lines[0].Line.TextValue() != "third" {
+		t.Fatalf("unexpected final page: %+v", third)
 	}
 }
