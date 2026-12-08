@@ -43,6 +43,9 @@ type Content struct {
 	imageScale float64
 	decorators []func(Box) Box
 	children   []*Content
+	box        Box
+	measure    TextMeasureFunc
+	tokenizer  Tokenizer
 }
 
 // Style defines the visual properties of content.
@@ -101,8 +104,28 @@ func NewImageContent(i image.Image, opts ...ContentOption) *Content {
 	return c
 }
 
+// NewBoxContent inserts an indivisible box into a sequence of contents.
+// Options can attach an identifier or decorate the supplied box.
+func NewBoxContent(box Box, opts ...ContentOption) *Content {
+	c := &Content{box: box}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
 // ContentOption is a function that can be used to configure a Content object.
 type ContentOption func(*Content)
+
+// WithTextMeasurement uses measure to make measurement-only text boxes.
+func WithTextMeasurement(measure TextMeasureFunc) ContentOption {
+	return func(c *Content) { c.measure = measure }
+}
+
+// WithTokenizer overrides the boxer's tokenizer for this content.
+func WithTokenizer(tokenizer Tokenizer) ContentOption {
+	return func(c *Content) { c.tokenizer = tokenizer }
+}
 
 // WithFont sets the font of a Content object.
 func WithFont(font font.Face) ContentOption {
