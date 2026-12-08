@@ -33,19 +33,23 @@ res, err := sw.TextToSpecs(
 )
 ```
 
-## 3. Measure and Paginate in Physical Millimetres (`LayoutFlow`)
+## 3. Measure and Paginate in Millimetres
 
-Use `FaceMeasurer(face, 25.4/dpi)` (or your own `TextMeasurer`) to lay out text and inline objects in millimetres with zero image allocation:
+With a face loaded at 300 DPI, use `wordwrap.UnitScale(300.0 / 25.4)` to convert the requested page into layout units. Once you have a wrapper and bounds, consume one page at a time.
 
 ```go
-m := wordwrap.FaceMeasurer(face, 25.4/300.0)
-items := wordwrap.TokenizeFlow("First paragraph.\nSecond paragraph wraps cleanly.", m, wordwrap.LatinTokenizer)
-plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
-	OriginX:           12.0,
-	OriginY:           15.0,
-	MaxWidth:          90.0,
-	MaxHeight:         120.0,
-	Paginate:          true,
-	TrimTrailingSpace: true,
-})
+for wrapper.HasNext() {
+	page, err := wrapper.LayoutPage(bounds)
+	if err != nil {
+		return err
+	}
+	if page.Stalled || page.OverflowX || page.OverflowY {
+		return fmt.Errorf("content exceeds page bounds")
+	}
+	for _, line := range page.Lines {
+		fmt.Printf("%q at baseline %.3f mm\n", line.Line.TextValue(), mm.Value(line.Baseline))
+	}
+}
 ```
+
+See the [complete physical-page example](https://github.com/arran4/golang-wordwrap/blob/main/examples/measured_mm/main.go) for an inline box and a non-zero page origin.

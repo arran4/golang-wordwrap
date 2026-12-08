@@ -9,11 +9,11 @@ weight: 40
 
 ```mermaid
 flowchart LR
-    Input["Text / FlowItem[T]"] --> Measurer["Boxer or TextMeasurer"]
-    Measurer --> Folder["SimpleFolder / LayoutFlow"]
-    Folder --> Plan["Lines (raster) or LayoutPlan[T] (backend-neutral)"]
-    Plan --> Raster["Line.DrawLine -> wordwrap.Image"]
-    Plan --> Vector["External SVG / PDF / Print / UI Renderer"]
+    Input["Text / inline boxes"] --> Boxer["Boxer"]
+    Boxer --> Folder["SimpleFolder"]
+    Folder --> Wrapper["SimpleWrapper"]
+    Wrapper --> Raster["RenderLines"]
+    Wrapper --> Vector["LayoutPage -> positioned lines and boxes"]
 ```
 
 ## Core Abstractions
@@ -21,4 +21,4 @@ flowchart LR
 - **`Box` & `Boxer`**: Atomic indivisible unit (`AdvanceRect`, `MetricsRect`, `Whitespace`) and iterator (`Next`, `Push`, `Unshift`, `Reset`).
 - **`Line` & `Folder`**: Greedy line folding, overflow enforcement (`StrictBorders`, `DescentOverflow`, `FullOverflowDuplicate`), and page-break insertion (`PopSpaceFor`).
 - **`Wrapper` & `LayoutToSpecs`**: Multi-page orchestration and multi-pass width/height constraint solving.
-- **`FlowItem[T]` & `LayoutFlow[T]`**: Generic, raster-free wrapping and pagination over arbitrary payloads in caller-defined floating-point units.
+- **`LayoutPage` and `SimpleLine.Position`** expose fitted advances, baseline metrics, and bounds of the existing lines. `UnitScale` converts the coordinates at the caller boundary.

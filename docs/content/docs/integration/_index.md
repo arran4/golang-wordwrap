@@ -11,7 +11,7 @@ External libraries extend `golang-wordwrap` through small exported interfaces wi
 - **Boxer & Folder capabilities:** `PostBoxOptionAdder` (`wordwrap.BoxBox`), `LineOptionAdder` (`BoxLine`, `HorizontalLinePosition`), `YOverflowSetter`, `PageBreakBoxSetter`
 - **Box & Line capabilities:** `BoxBorderEnabler`, `HorizontalLinePositionSetter`, `HorizontalLinePositioner`
 - **Constraint layout delegation:** `SpecLayoutWrapper` + `LayoutToSpecs`
-- **Backend-neutral measurement:** `TextMeasurer`, `TextMeasurerFunc`, `FaceMeasurer`, `BoxesToFlowItems`, `LayoutFlow`
+- **Backend-neutral measurement:** `WithTextMeasurement`, `NewBoxContent`, `SimpleLine.Position`, and `LayoutPage`
 
 ## Implementing `SpecLayoutWrapper`
 
@@ -43,4 +43,4 @@ func (b *MyBoxer) AddPostBoxOption(fn func(wordwrap.Box)) {
 
 - **Styled-text libraries** can supply their own boxes and boxers and delegate constraint layout to `LayoutToSpecs`.
 - **`golang-rpg-textbox`** composes `wordwrap` wrapping and pagination with `golang-frame` borders and grapheme reveal.
-- **Print/vector renderers (PDF, SVG, Ebiten)** consume `LayoutPlan[T]` (`examples/measured_mm/main.go`) directly without importing raster helpers.
+- **Print/vector renderers (PDF, SVG, Ebiten)** consume positioned lines and boxes from `LayoutPage` (`examples/measured_mm/main.go`) directly without importing raster helpers.
