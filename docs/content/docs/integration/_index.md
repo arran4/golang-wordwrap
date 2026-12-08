@@ -41,6 +41,6 @@ func (b *MyBoxer) AddPostBoxOption(fn func(wordwrap.Box)) {
 
 ## Relationship to Sibling Libraries
 
-- **`golang-rich-text`** builds styled runs, inline images, and container decorators on top of `wordwrap`'s interfaces and maps its `document` IR onto `LayoutFlow`.
+- **Styled-text libraries** can supply their own boxes and boxers and delegate constraint layout to `LayoutToSpecs`.
 - **`golang-rpg-textbox`** composes `wordwrap` wrapping and pagination with `golang-frame` borders and grapheme reveal.
 - **Print/vector renderers (PDF, SVG, Ebiten)** consume `LayoutPlan[T]` (`examples/measured_mm/main.go`) directly without importing raster helpers.

@@ -10,7 +10,7 @@ bookToc: false
 
 - **Plain-text wrapping & pagination** without forcing rich text, Ebiten, or PDF/SVG encoders.
 - **Backend-neutral measured layout (`LayoutFlow`)** in pixels, millimetres, points, or custom caller units without allocating an `image.Image`.
-- **Extensible capability interfaces** (`Box`, `Boxer`, `Folder`, `Line`, `TextMeasurer`, `SpecLayoutWrapper`) for higher-level libraries such as [`golang-rich-text`](https://github.com/arran4/golang-rich-text) and [`golang-rpg-textbox`](https://github.com/arran4/golang-rpg-textbox).
+- **Extensible capability interfaces** (`Box`, `Boxer`, `Folder`, `Line`, `TextMeasurer`, `SpecLayoutWrapper`) for higher-level libraries.
 
 ## Start Here
 
