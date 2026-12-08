@@ -192,12 +192,11 @@ func (l *SimpleLine) DrawLine(i Image, options ...DrawOption) error {
 		if config.BoxDrawMap != nil {
 			bb = config.ApplyMap(bb, l.stats.BoxPositionStats(bi))
 		}
-		if bb == nil {
-			continue
-		}
-		bb.DrawBox(subImage, l.yoffset, config)
-		if config.BoxRecorder != nil {
-			config.BoxRecorder(bb, r.Min, r.Max, l.stats.BoxPositionStats(bi))
+		if bb != nil {
+			bb.DrawBox(subImage, l.yoffset, config)
+			if config.BoxRecorder != nil {
+				config.BoxRecorder(bb, r.Min, r.Max, l.stats.BoxPositionStats(bi))
+			}
 		}
 		r.Min.X = r.Max.X
 	}
