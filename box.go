@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/draw"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
@@ -76,7 +77,8 @@ func IsLF(r rune) bool {
 	return r == '\n'
 }
 
-// Tokenizer is a function that tokenizes the text
+// Tokenizer splits a read-only slice of remaining runes. It returns how many
+// input runes it consumed, the token, and the tokenizer return mode.
 type Tokenizer func(text []rune) (int, []rune, int)
 
 // SimpleBoxer simple tokenizer basically determines if something unicode.IsSpace or is a new line, or is text and tells
@@ -91,6 +93,8 @@ type SimpleBoxer struct {
 	fontDrawer     *font.Drawer
 	Tokenizer      Tokenizer
 	cacheQueue     []Box
+	cachedContent  *Content
+	runes          []rune
 }
 
 // Ensures that SimpleBoxer fits model
@@ -138,6 +142,16 @@ func (sb *SimpleBoxer) Reset() {
 	sb.n = 0
 	sb.contentIndex = 0
 	sb.cacheQueue = nil
+	sb.cachedContent = nil
+	sb.runes = nil
+}
+
+func (sb *SimpleBoxer) contentRunes(c *Content) []rune {
+	if sb.cachedContent != c {
+		sb.cachedContent = c
+		sb.runes = []rune(c.text)
+	}
+	return sb.runes
 }
 
 // Pos current parser position.
@@ -160,7 +174,6 @@ func (sb *SimpleBoxer) HasNext() bool {
 		return true
 	}
 	for i := sb.contentIndex; i < len(sb.contents); i++ {
-		text := []rune(sb.contents[i].text)
 		start := 0
 		if i == sb.contentIndex {
 			start = sb.n
@@ -171,7 +184,10 @@ func (sb *SimpleBoxer) HasNext() bool {
 		if sb.contents[i].image != nil && start == 0 {
 			return true
 		}
-		if start < len(text) {
+		if sb.contents[i].box != nil && start == 0 {
+			return true
+		}
+		if start == 0 && sb.contents[i].text != "" || start > 0 && start < len(sb.contentRunes(sb.contents[i])) {
 			return true
 		}
 	}
@@ -215,6 +231,7 @@ func (sb *SimpleBoxer) Unshift(box ...Box) {
 func (sb *SimpleBoxer) Shift() Box {
 	if len(sb.cacheQueue) > 0 {
 		cb := sb.cacheQueue[0]
+		sb.cacheQueue[0] = nil
 		sb.cacheQueue = sb.cacheQueue[1:]
 		return cb
 	}
@@ -328,6 +345,22 @@ func (sb *SimpleBoxer) Next() (Box, int, error) {
 		}
 		currentContent := sb.contents[sb.contentIndex]
 
+		if currentContent.box != nil {
+			sb.contentIndex++
+			sb.n = 0
+			b := currentContent.box
+			for i := len(currentContent.decorators) - 1; i >= 0; i-- {
+				b = currentContent.decorators[i](b)
+			}
+			if currentContent.id != nil {
+				b = &IDBox{Box: b, id: currentContent.id}
+			}
+			for _, option := range sb.postBoxOptions {
+				option(b)
+			}
+			return b, 0, nil
+		}
+
 		if len(currentContent.children) > 0 {
 			sb.contentIndex++
 			sb.n = 0
@@ -436,17 +469,24 @@ func (sb *SimpleBoxer) Next() (Box, int, error) {
 			}
 			return b, 1, nil
 		}
-		text := []rune(currentContent.text)
+		text := sb.contentRunes(currentContent)
 		if sb.n >= len(text) {
 			sb.contentIndex++
 			sb.n = 0
 			continue
 		}
-		n, rs, rmode := sb.Tokenizer(text[sb.n:])
+		tokenizer := sb.Tokenizer
+		if currentContent.tokenizer != nil {
+			tokenizer = currentContent.tokenizer
+		}
+		n, rs, rmode := tokenizer(text[sb.n:])
+		if n <= 0 || n > len(text)-sb.n {
+			return nil, 0, fmt.Errorf("tokenizer consumed %d of %d remaining runes", n, len(text)-sb.n)
+		}
 		sb.n += n
 		var b Box
 		drawer := sb.fontDrawer
-		if currentContent.style != nil {
+		if currentContent.measure == nil && currentContent.style != nil {
 			if currentContent.style.font != nil {
 				drawer = &font.Drawer{
 					Src:  sb.fontDrawer.Src,
@@ -478,12 +518,21 @@ func (sb *SimpleBoxer) Next() (Box, int, error) {
 		case RSimpleBox, RCRLF:
 			t := string(rs)
 			var err error
-			b, err = NewSimpleTextBox(drawer, t)
+			if measure := currentContent.measure; measure != nil {
+				var advance fixed.Int26_6
+				var metrics font.Metrics
+				advance, metrics, err = measure(t)
+				if err == nil {
+					b = NewMeasuredBox(t, advance, metrics)
+				}
+			} else {
+				b, err = NewSimpleTextBox(drawer, t)
+			}
 			if err != nil {
-				return nil, 0, err
+				return nil, n, err
 			}
 		default:
-			return nil, 0, fmt.Errorf("unknown rmode %d", rmode)
+			return nil, n, fmt.Errorf("unknown rmode %d", rmode)
 		}
 		if currentContent.style != nil {
 			if currentContent.style.BackgroundColor != nil {
@@ -721,7 +770,8 @@ func (sb *SimpleTextBox) MetricsRect() font.Metrics {
 
 // Whitespace if this is a white space or not
 func (sb *SimpleTextBox) Whitespace() bool {
-	return sb.Contents == "" || unicode.IsSpace(rune(sb.Contents[0]))
+	r, _ := utf8.DecodeRuneInString(sb.Contents)
+	return sb.Contents == "" && sb.Advance == 0 || unicode.IsSpace(r)
 }
 
 func (sb *SimpleTextBox) MinSize() (fixed.Int26_6, fixed.Int26_6) {
@@ -734,6 +784,9 @@ func (sb *SimpleTextBox) MaxSize() (fixed.Int26_6, fixed.Int26_6) {
 
 // DrawBox renders object
 func (sb *SimpleTextBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
+	if sb.drawer == nil {
+		return
+	}
 	if dc.SourceImageMapper != nil {
 		originalSrc := sb.drawer.Src
 		sb.drawer.Src = dc.SourceImageMapper(originalSrc)
