@@ -11,7 +11,7 @@ Existing consumers using `NewSimpleWrapper`, `SimpleWrapTextToImage`, `SimpleWra
 
 ### Legacy `freetype` Retention Rationale
 
-`util/font.go` retains deprecated `util.OpenFont` (`*truetype.Font`) and `util.GetFontFace` strictly because downstream public consumers (`github.com/arran4/cards` via `draw2d` and existing `golang-wordwrap` callers) still compile against `*truetype.Font`. New callers must use `util.OpenOpenTypeFont`, `util.GetOpenTypeFace`, or `util.GetFace` (`golang.org/x/image/font/opentype`).
+`util.OpenFont` and `util.GetFontFace` remain available for callers that use `*truetype.Font`. New callers can use `util.OpenOpenTypeFont`, `util.GetOpenTypeFace`, or `util.GetFace` with `golang.org/x/image/font/opentype`.
 
 ## Migrating Font Loading to `opentype`
 
@@ -41,9 +41,6 @@ face, err := util.GetOpenTypeFace(14, 96, otf)
 2. Implement `PostBoxOptionAdder` on custom boxers so `wordwrap.BoxBox` applies cleanly.
 3. Delegate `TextToSpecs` to `wordwrap.LayoutToSpecs(w, opts...)` via `SpecLayoutWrapper` and expose `Reset()`.
 
-## Rich-Text Transition Boundary (`#49` Compatibility Policy)
+## Styled Content and Layout
 
-The `v0.1.0` cycle is strictly additive with **zero breaking removals**:
-
-- **Permanently in `golang-wordwrap`:** Plain/core wrapping (`SimpleWrapper`, `SimpleBoxer`, `SimpleFolder`), capability interfaces (`BoxConfigAdder`, `FoldConfigAdder`, `PostBoxOptionAdder`, `SpecLayoutWrapper`), generic constraint solving (`LayoutToSpecs`), backend-neutral flow layout (`TokenizeFlow`, `LayoutFlow`), `RowBox`/`MinSizeBox`/`LineBreakBox`, alignment/overflow/pagination modes, and `DrawOption` / `BoxPositionStats`.
-- **Staged future migration target (`golang-rich-text`):** Styled spans, inline images, text decorations, and rich documents have dedicated replacements in `github.com/arran4/golang-rich-text/richtext` (`NewRichWrapper`, `RichBoxer`, `TextColor`, `BgColor`, `Underline`, `Strikethrough`, `Group`, `Container`, `ImageContent`, `DecorationBox`, `AlignedBox`) and `github.com/arran4/golang-rich-text/document` (`Document`, `LayoutDocument`). Legacy rich helpers in `golang-wordwrap` remain supported throughout the transition period until downstream consumers verify parity against published `golang-rich-text` releases.
+Existing styled-content helpers remain supported. Libraries that provide their own styled spans, image boxes, or decorators can implement the public `Box` and `Boxer` interfaces and reuse Wordwrap's folding, pagination, and generic constraints.

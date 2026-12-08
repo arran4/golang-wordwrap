@@ -12,7 +12,7 @@ A lightweight Go library for text wrapping, pagination, positional layout, and b
 - Wraps plain text (and arbitrary measurable `Box` or `FlowItem[T]` items) inside rectangles with overflow policies (`StrictBorders`, `DescentOverflow`, `FullOverflowDuplicate`) and per-line or whole-block alignment.
 - Supports two-pass width/height constraint sizing (`TextToSpecs` / `LayoutToSpecs`).
 - Provides backend-neutral measurement and pagination (`LayoutFlow`, `TextMeasurer`, `FaceMeasurer`) in caller-defined units (pixels, millimetres, points) without allocating raster images.
-- Exposes narrow extension interfaces (`BoxConfigAdder`, `FoldConfigAdder`, `PostBoxOptionAdder`, `LineOptionAdder`, `SpecLayoutWrapper`) so higher-level libraries such as [`golang-rich-text`](https://github.com/arran4/golang-rich-text) and [`golang-rpg-textbox`](https://github.com/arran4/golang-rpg-textbox) compose cleanly without copying wrapping logic.
+- Exposes narrow extension interfaces (`BoxConfigAdder`, `FoldConfigAdder`, `PostBoxOptionAdder`, `LineOptionAdder`, `SpecLayoutWrapper`) so higher-level libraries can reuse the wrapping logic.
 
 ## What It Deliberately Does Not Do
 
@@ -73,7 +73,6 @@ See [`examples/basic/main.go`](examples/basic/main.go) for the full runnable sam
 | Library | Role | Link |
 | --- | --- | --- |
 | `golang-wordwrap` | Generic wrapping, pagination, constraints, `LayoutFlow` | [Docs](https://arran4.github.io/golang-wordwrap/) |
-| `golang-rich-text` | Styled spans, inline images, decorators, rich layout | [Repo](https://github.com/arran4/golang-rich-text) |
 | `golang-frame` | Nine-slice frame geometry and rendering | [Repo](https://github.com/arran4/golang-frame) |
 | `golang-rpg-textbox` | Dialogue boxes, grapheme reveal, themes | [Repo](https://github.com/arran4/golang-rpg-textbox) |
 
