@@ -32,11 +32,10 @@ func saveDocImage(name string, img image.Image) {
 
 func ExampleSimpleWrapper_TextToSpecs_simple() {
 	// Open Font
-	gr, err := util.OpenFont("goregular")
+	font, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		log.Fatal(err)
 	}
-	font := util.GetFontFace(24, 96, gr)
 
 	// Standard Wrapper Args
 	args := []interface{}{
@@ -66,11 +65,10 @@ func ExampleSimpleWrapper_TextToSpecs_simple() {
 }
 
 func ExampleSimpleWrapper_TextToSpecs_a4() {
-	gr, err := util.OpenFont("goregular")
+	font, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		log.Fatal(err)
 	}
-	font := util.GetFontFace(24, 96, gr)
 
 	text := "This is an example of an A4 document layout. It uses a fixed A4 width and standard padding."
 
@@ -109,11 +107,10 @@ func ExampleSimpleWrapper_TextToSpecs_a4() {
 func ExampleSimpleWrapper_TextToSpecs_flexible() {
 	// Layout using a flexible width constraint: at most A4 width, but shrinking to content (Natural) width if smaller.
 
-	gr, err := util.OpenFont("goregular")
+	font, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		log.Fatal(err)
 	}
-	font := util.GetFontFace(24, 96, gr)
 
 	// Long text to demonstrate wrapping
 	wrapper := wordwrap.NewRichWrapper(
@@ -144,11 +141,10 @@ func ExampleSimpleWrapper_TextToSpecs_flexible() {
 }
 
 func ExampleSimpleWrapper_TextToSpecs_a4_full() {
-	gr, err := util.OpenFont("goregular")
+	font, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		log.Fatal(err)
 	}
-	font := util.GetFontFace(24, 96, gr)
 
 	text := "This is an example of a full A4 document layout. It uses a fixed A4 width and height."
 

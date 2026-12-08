@@ -29,9 +29,14 @@ func (sw *SimpleWrapper) SetVerticalBlockPosition(hp VerticalBlockPosition) {
 	sw.verticalBlockPosition = hp
 }
 
+// AddFoldConfig registers a FolderOption to be applied when constructing folders.
+func (sw *SimpleWrapper) AddFoldConfig(option FolderOption) {
+	sw.folderOptions = append(sw.folderOptions, option)
+}
+
 // addFoldConfig allows passing down of FolderOption
 func (sw *SimpleWrapper) addFoldConfig(option FolderOption) {
-	sw.folderOptions = append(sw.folderOptions, option)
+	sw.AddFoldConfig(option)
 }
 
 // SimpleWrapTextToImage all in one helper function to wrap text onto an image. Use image.Image's SubImage() to specify
@@ -150,9 +155,14 @@ func (sw *SimpleWrapper) ApplyOptions(opts ...WrapperOption) {
 	}
 }
 
+// AddBoxConfig registers a BoxerOption to be applied when constructing or configuring a boxer.
+func (sw *SimpleWrapper) AddBoxConfig(bo BoxerOption) {
+	sw.boxerOptions = append(sw.boxerOptions, bo)
+}
+
 // addBoxConfig Adds a constructor box config option to the boxer
 func (sw *SimpleWrapper) addBoxConfig(bo BoxerOption) {
-	sw.boxerOptions = append(sw.boxerOptions, bo)
+	sw.AddBoxConfig(bo)
 }
 
 type FitterConfig struct {
@@ -237,4 +247,13 @@ func (sw *SimpleWrapper) TextToRect(r image.Rectangle, ops ...FitterOption) ([]L
 // HasNext are there any unprocessed bytes in the boxer
 func (sw *SimpleWrapper) HasNext() bool {
 	return sw.boxer.HasNext()
+}
+
+// Reset resets the underlying boxer and pagination counters so layout can run from the beginning.
+func (sw *SimpleWrapper) Reset() {
+	if sw.boxer != nil {
+		sw.boxer.Reset()
+	}
+	sw.currentPage = 0
+	sw.boxCount = 0
 }

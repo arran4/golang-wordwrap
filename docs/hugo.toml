@@ -1,0 +1,15 @@
+baseURL = "https://arran4.github.io/golang-wordwrap/"
+languageCode = "en-us"
+title = "golang-wordwrap"
+theme = "book"
+disableKinds = ["taxonomy", "term"]
+
+[params]
+  BookTheme = "auto"
+  BookSection = "docs"
+  BookToC = true
+  BookRepo = "https://github.com/arran4/golang-wordwrap"
+  BookEditPath = "edit/main/docs/content"
+
+[markup.goldmark.renderer]
+  unsafe = false

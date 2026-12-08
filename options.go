@@ -37,26 +37,82 @@ type WrapperOption interface {
 	ApplyWrapperConfig(interface{})
 }
 
+// BoxConfigAdder is an optional capability implemented by Wrapper implementations
+// that accept BoxerOption values.
+type BoxConfigAdder interface {
+	AddBoxConfig(BoxerOption)
+}
+
+// FoldConfigAdder is an optional capability implemented by Wrapper implementations
+// that accept FolderOption values.
+type FoldConfigAdder interface {
+	AddFoldConfig(FolderOption)
+}
+
+// HorizontalBlockPositionSetter is an optional capability implemented by Wrapper
+// implementations that support horizontal block alignment.
+type HorizontalBlockPositionSetter interface {
+	SetHorizontalBlockPosition(HorizontalBlockPosition)
+}
+
+// VerticalBlockPositionSetter is an optional capability implemented by Wrapper
+// implementations that support vertical block alignment.
+type VerticalBlockPositionSetter interface {
+	SetVerticalBlockPosition(VerticalBlockPosition)
+}
+
+// HorizontalLinePositionSetter is an optional capability implemented by Line
+// implementations that support per-line horizontal alignment.
+type HorizontalLinePositionSetter interface {
+	SetHorizontalLinePosition(HorizontalLinePosition)
+}
+
+// PostBoxOptionAdder is an optional capability implemented by Boxer implementations
+// that support post-boxing hooks on emitted Box values.
+type PostBoxOptionAdder interface {
+	AddPostBoxOption(func(Box))
+}
+
+// LineOptionAdder is an optional capability implemented by Folder implementations
+// that support per-line configuration hooks.
+type LineOptionAdder interface {
+	AddLineOption(func(Line))
+}
+
+// YOverflowSetter is an optional capability implemented by Folder implementations
+// that support configuring vertical overflow behavior.
+type YOverflowSetter interface {
+	SetYOverflow(OverflowMode)
+}
+
+// PageBreakBoxSetter is an optional capability implemented by Folder implementations
+// that support configuring a page-break indicator box.
+type PageBreakBoxSetter interface {
+	SetPageBreakBox(Box)
+}
+
+// BoxBorderEnabler is an optional capability implemented by Box or Line
+// implementations that can enable a debug/selection border box.
+type BoxBorderEnabler interface {
+	TurnOnBox()
+}
+
 // boxerOptionFunc Wrapper function that automatically fills: WrapperOption requirement for the FolderOption interface
 type boxerOptionFunc func(interface{})
 
 // Reports interface adherence
 var _ BoxerOption = boxerOptionFunc(nil)
 var _ WrapperOption = boxerOptionFunc(nil)
-
-// addBoxConfig interface that applies the config
-type addBoxConfig interface {
-	addBoxConfig(BoxerOption)
-}
-
-// Reports interface adherence
-var _ addBoxConfig = (*SimpleWrapper)(nil)
+var _ BoxConfigAdder = (*SimpleWrapper)(nil)
 
 // ApplyWrapperConfig function that fills the: WrapperOption requirement for the BoxerOption interface
 func (b boxerOptionFunc) ApplyWrapperConfig(wr interface{}) {
-	if wr, ok := wr.(interface{ addBoxConfig(BoxerOption) }); ok {
+	switch wr := wr.(type) {
+	case BoxConfigAdder:
+		wr.AddBoxConfig(b)
+	case interface{ addBoxConfig(BoxerOption) }:
 		wr.addBoxConfig(b)
-	} else {
+	default:
 		log.Printf("can't apply")
 	}
 }
@@ -72,20 +128,16 @@ type folderOptionFunc func(interface{})
 // Reports interface adherence
 var _ FolderOption = folderOptionFunc(nil)
 var _ WrapperOption = folderOptionFunc(nil)
-
-// addFoldConfig interface that applies the config
-type addFoldConfig interface {
-	addFoldConfig(FolderOption)
-}
-
-// Reports interface adherence
-var _ addFoldConfig = (*SimpleWrapper)(nil)
+var _ FoldConfigAdder = (*SimpleWrapper)(nil)
 
 // ApplyWrapperConfig function that fills the: WrapperOption requirement for the FolderOption interface
 func (f folderOptionFunc) ApplyWrapperConfig(wr interface{}) {
-	if wr, ok := wr.(addFoldConfig); ok {
+	switch wr := wr.(type) {
+	case FoldConfigAdder:
+		wr.AddFoldConfig(f)
+	case interface{ addFoldConfig(FolderOption) }:
 		wr.addFoldConfig(f)
-	} else {
+	default:
 		log.Printf("can't apply")
 	}
 }
@@ -101,11 +153,6 @@ type wrapperOptionFunc func(interface{})
 // Reports interface adherence
 var _ WrapperOption = wrapperOptionFunc(nil)
 
-// Commented out until used because of... linter.
-//type addWrapperConfig interface {
-//	addWrapperConfig(WrapperOption)
-//}
-
 // ApplyWrapperConfig Converts function into an object to match interface
 func (f wrapperOptionFunc) ApplyWrapperConfig(fr interface{}) {
 	f(fr)
@@ -114,15 +161,18 @@ func (f wrapperOptionFunc) ApplyWrapperConfig(fr interface{}) {
 // BoxLine is a FolderOption that tells the Liner to draw a box around the line mostly for debugging purposes but will be
 // the basis of how select and highlighting could work
 var BoxLine = folderOptionFunc(func(f interface{}) {
-	if f, ok := f.(*SimpleFolder); ok {
-		f.lineOptions = append(f.lineOptions, func(line Line) {
-			switch line := line.(type) {
-			case interface{ turnOnBox() }:
-				line.turnOnBox()
-			default:
-				log.Printf("can't apply")
-			}
-		})
+	lf := func(line Line) {
+		switch line := line.(type) {
+		case BoxBorderEnabler:
+			line.TurnOnBox()
+		case interface{ turnOnBox() }:
+			line.turnOnBox()
+		default:
+			log.Printf("can't apply")
+		}
+	}
+	if adder, ok := f.(LineOptionAdder); ok {
+		adder.AddLineOption(lf)
 	}
 })
 
@@ -134,7 +184,7 @@ func NewPageBreakBox(b Box, opts ...BoxerOption) WrapperOption {
 			o.ApplyBoxConfig(b)
 		}
 		switch f := f.(type) {
-		case interface{ SetPageBreakBox(b Box) }:
+		case PageBreakBoxSetter:
 			f.SetPageBreakBox(b)
 		default:
 			log.Printf("can't apply")
@@ -145,8 +195,8 @@ func NewPageBreakBox(b Box, opts ...BoxerOption) WrapperOption {
 // YOverflow is a FolderOption that sets the type over overflow mode we will allow
 func YOverflow(i OverflowMode) WrapperOption {
 	return folderOptionFunc(func(f interface{}) {
-		if f, ok := f.(*SimpleFolder); ok {
-			f.yOverflow = i
+		if setter, ok := f.(YOverflowSetter); ok {
+			setter.SetYOverflow(i)
 		}
 	})
 }
@@ -156,13 +206,15 @@ func YOverflow(i OverflowMode) WrapperOption {
 var BoxBox = boxerOptionFunc(func(f interface{}) {
 	bf := func(box Box) {
 		switch box := box.(type) {
+		case BoxBorderEnabler:
+			box.TurnOnBox()
 		case interface{ turnOnBox() }:
 			box.turnOnBox()
 		}
 	}
 	switch f := f.(type) {
-	case *SimpleBoxer:
-		f.postBoxOptions = append(f.postBoxOptions, bf)
+	case PostBoxOptionAdder:
+		f.AddPostBoxOption(bf)
 
 	case Box:
 		bf(f)
@@ -261,19 +313,22 @@ var (
 // ApplyWrapperConfig Is required to pass the configuration through to the appropriate level -- Hopefully will be
 // refactored
 func (hp HorizontalLinePosition) ApplyWrapperConfig(wr interface{}) {
-	if wr, ok := wr.(addFoldConfig); ok {
+	switch wr := wr.(type) {
+	case FoldConfigAdder:
+		wr.AddFoldConfig(hp)
+	case interface{ addFoldConfig(FolderOption) }:
 		wr.addFoldConfig(hp)
-	} else {
+	default:
 		log.Printf("can't apply")
 	}
 }
 
 // ApplyFoldConfig applies the configuration to the wrapper where it will be stored in the line.
 func (hp HorizontalLinePosition) ApplyFoldConfig(f interface{}) {
-	if f, ok := f.(*SimpleFolder); ok {
-		f.lineOptions = append(f.lineOptions, func(line Line) {
+	if adder, ok := f.(LineOptionAdder); ok {
+		adder.AddLineOption(func(line Line) {
 			switch line := line.(type) {
-			case interface{ SetHorizontalLinePosition(HorizontalLinePosition) }:
+			case HorizontalLinePositionSetter:
 				line.SetHorizontalLinePosition(hp)
 			default:
 				log.Printf("can't apply")
@@ -296,11 +351,12 @@ const (
 
 // Interface enforcement
 var _ WrapperOption = LeftBLock
+var _ HorizontalBlockPositionSetter = (*SimpleWrapper)(nil)
 
 // ApplyWrapperConfig Stores the position against the wrapper object
 func (hp HorizontalBlockPosition) ApplyWrapperConfig(wr interface{}) {
 	switch block := wr.(type) {
-	case interface{ SetHorizontalBlockPosition(HorizontalBlockPosition) }:
+	case HorizontalBlockPositionSetter:
 		block.SetHorizontalBlockPosition(hp)
 	default:
 		log.Printf("can't apply")
@@ -321,11 +377,12 @@ const (
 
 // Interface enforcement
 var _ WrapperOption = TopBLock
+var _ VerticalBlockPositionSetter = (*SimpleWrapper)(nil)
 
 // ApplyWrapperConfig Stores the position against the wrapper object
 func (hp VerticalBlockPosition) ApplyWrapperConfig(wr interface{}) {
 	switch block := wr.(type) {
-	case interface{ SetVerticalBlockPosition(VerticalBlockPosition) }:
+	case VerticalBlockPositionSetter:
 		block.SetVerticalBlockPosition(hp)
 	default:
 		log.Printf("can't apply")

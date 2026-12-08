@@ -11,9 +11,9 @@ import (
 
 	wordwrap "github.com/arran4/golang-wordwrap"
 	"github.com/arran4/golang-wordwrap/util"
-	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/opentype"
 )
 
 const A4Width = 794 // 210mm at 96 DPI
@@ -26,27 +26,39 @@ const A4Width = 794 // 210mm at 96 DPI
 //	height: --height (default: 0) Doc height (0 = auto/unbounded)
 //	out:    --out    (default: "rich_output.png") Output filename
 func RichWrapToImage(width int, height int, out string) error {
-	// 2. Load Fonts (Using goregular via util)
-	gr, err := util.OpenFont("goregular")
+	// 2. Load Fonts (Using goregular via util + opentype)
+	gr, err := util.OpenOpenTypeFont("goregular")
 	if err != nil {
 		return fmt.Errorf("failed to open font: %w", err)
 	}
 
 	// Load Italic Font
-	gi, err := truetype.Parse(goitalic.TTF)
+	gi, err := opentype.Parse(goitalic.TTF)
 	if err != nil {
 		return fmt.Errorf("failed to parse italic font: %w", err)
 	}
 
 	// Define variants
-	fontRegular := util.GetFontFace(24, 96, gr)
-	fontLarge := util.GetFontFace(48, 96, gr)
-	fontSmall := util.GetFontFace(16, 96, gr)
-	fontItalic := truetype.NewFace(gi, &truetype.Options{
+	fontRegular, err := util.GetOpenTypeFace(24, 96, gr)
+	if err != nil {
+		return fmt.Errorf("failed to create regular face: %w", err)
+	}
+	fontLarge, err := util.GetOpenTypeFace(48, 96, gr)
+	if err != nil {
+		return fmt.Errorf("failed to create large face: %w", err)
+	}
+	fontSmall, err := util.GetOpenTypeFace(16, 96, gr)
+	if err != nil {
+		return fmt.Errorf("failed to create small face: %w", err)
+	}
+	fontItalic, err := opentype.NewFace(gi, &opentype.FaceOptions{
 		Size:    24,
 		DPI:     96,
 		Hinting: font.HintingNone,
 	})
+	if err != nil {
+		return fmt.Errorf("failed to create italic face: %w", err)
+	}
 
 	// 3. Create Assets
 	// Textures (Local implementations to avoid external dependency issues if any)
