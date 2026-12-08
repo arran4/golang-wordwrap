@@ -159,6 +159,9 @@ func (l *SimpleLine) Pop() Box {
 	a := l.boxAdvances[len(l.boxAdvances)-1]
 	l.boxAdvances = l.boxAdvances[:len(l.boxAdvances)-1]
 	l.size.Max.X -= a
+	if l.useLeading {
+		return b
+	}
 	for {
 		switch box := b.(type) {
 		case *LineBreakBox:
@@ -345,32 +348,36 @@ func (sf *SimpleFolder) fitAddBox(i int, b Box, l *SimpleLine) (bool, error) {
 			return false, fmt.Errorf("box has negative advance or vertical metrics")
 		}
 	}
-	switch bx := b.(type) {
+	fitBox := b
+	if identified, ok := b.(*IDBox); ok && sf.useLeading {
+		fitBox = identified.Box
+	}
+	switch bx := fitBox.(type) {
 	case *FillLineBox:
 		switch bx.Mode {
 		case FillEntireLine:
 			if len(l.boxes) > 0 {
-				sf.boxer.Push(bx)
+				sf.boxer.Push(b)
 				return true, nil
 			}
 			a = fixed.I(sf.container.Dx())
 			if bx.AdvanceRect() > a {
 				a = bx.AdvanceRect()
 			}
-			l.Push(bx, a)
+			l.Push(b, a)
 			return true, nil
 		case FillRestOfLine:
 			currentWidthFixed := l.size.Max.X - l.size.Min.X
 			remainingFixed := fixed.I(sf.container.Dx()) - currentWidthFixed
 			if bx.AdvanceRect() > remainingFixed && len(l.boxes) > 0 {
-				sf.boxer.Push(bx)
+				sf.boxer.Push(b)
 				return true, nil
 			}
 			a = remainingFixed
 			if bx.AdvanceRect() > a {
 				a = bx.AdvanceRect()
 			}
-			l.Push(bx, a)
+			l.Push(b, a)
 			return true, nil
 		}
 	case *LineBreakBox:
@@ -382,11 +389,11 @@ func (sf *SimpleFolder) fitAddBox(i int, b Box, l *SimpleLine) (bool, error) {
 		newTotalWidthFixed := int64(currentWidthFixed) + int64(a)
 		if newTotalWidthFixed > int64(sf.container.Dx())*64 {
 			if b.Whitespace() && (!sf.useLeading || len(l.boxes) > 0) {
-				b = &LineBreakBox{Box: b}
 				if sf.useLeading {
 					l.Push(b, 0)
 					return true, nil
 				}
+				b = &LineBreakBox{Box: b}
 				l.boxes = append(l.boxes, b)
 				l.boxAdvances = append(l.boxAdvances, a)
 			} else if len(l.boxes) == 0 {
@@ -399,15 +406,13 @@ func (sf *SimpleFolder) fitAddBox(i int, b Box, l *SimpleLine) (bool, error) {
 			}
 		}
 	case *ImageBox:
-		irdx := a.Ceil()
-		szdx := (l.size.Max.X - l.size.Min.X).Ceil()
-		cdx := sf.container.Dx()
-		if irdx+szdx >= cdx {
-			if len(l.boxes) > 0 {
-				sf.boxer.Push(b)
-				done = true
-				return done, nil
-			}
+		fits := int64(a)+int64(l.size.Max.X) <= int64(sf.container.Dx())*64
+		if !sf.useLeading {
+			fits = a.Ceil()+l.size.Max.X.Ceil() < sf.container.Dx()
+		}
+		if !fits && len(l.boxes) > 0 {
+			sf.boxer.Push(b)
+			return true, nil
 		}
 	}
 	l.Push(b, a)
