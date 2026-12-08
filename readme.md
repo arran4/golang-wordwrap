@@ -9,9 +9,9 @@ A lightweight Go library for text wrapping, pagination, positional layout, and b
 
 ## What It Does
 
-- Wraps plain text (and arbitrary measurable `Box` or `FlowItem[T]` items) inside rectangles with overflow policies (`StrictBorders`, `DescentOverflow`, `FullOverflowDuplicate`) and per-line or whole-block alignment.
+- Wraps plain text and arbitrary measurable boxes inside rectangles with overflow policies (`StrictBorders`, `DescentOverflow`, `FullOverflowDuplicate`) and per-line or whole-block alignment.
 - Supports two-pass width/height constraint sizing (`TextToSpecs` / `LayoutToSpecs`).
-- Provides backend-neutral measurement and pagination (`LayoutFlow`, `TextMeasurer`, `FaceMeasurer`) in caller-defined units (pixels, millimetres, points) without allocating raster images.
+- Provides backend-neutral measurement and pagination (`LayoutPage`, `WithTextMeasurement`, `UnitScale`) in pixels, millimetres, or points without allocating raster images.
 - Exposes narrow extension interfaces (`BoxConfigAdder`, `FoldConfigAdder`, `PostBoxOptionAdder`, `LineOptionAdder`, `SpecLayoutWrapper`) so higher-level libraries can reuse the wrapping logic.
 
 ## What It Deliberately Does Not Do
@@ -59,10 +59,14 @@ func main() {
 		panic(err)
 	}
 
-	mm := wordwrap.FaceMeasurer(face, 25.4/300.0)
-	items := wordwrap.TokenizeFlow("Backend-neutral layout in millimetres.", mm, wordwrap.LatinTokenizer)
-	plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{MaxWidth: 70, TrimTrailingSpace: true})
-	fmt.Printf("Laid out %d line(s) across %d page(s)\n", len(plan.Pages[0].Lines), len(plan.Pages))
+	wrapper := wordwrap.NewSimpleWrapper([]*wordwrap.Content{
+		wordwrap.NewContent("Measure a line without drawing."),
+	}, face)
+	page, err := wrapper.LayoutPage(image.Rect(0, 0, 260, 120))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("Laid out %d line(s), more=%v\n", len(page.Lines), page.More)
 }
 ```
 
@@ -72,7 +76,7 @@ See [`examples/basic/main.go`](examples/basic/main.go) for the full runnable sam
 
 | Library | Role | Link |
 | --- | --- | --- |
-| `golang-wordwrap` | Generic wrapping, pagination, constraints, `LayoutFlow` | [Docs](https://arran4.github.io/golang-wordwrap/) |
+| `golang-wordwrap` | Generic wrapping, pagination, constraints, measured pages | [Docs](https://arran4.github.io/golang-wordwrap/) |
 | `golang-frame` | Nine-slice frame geometry and rendering | [Repo](https://github.com/arran4/golang-frame) |
 | `golang-rpg-textbox` | Dialogue boxes, grapheme reveal, themes | [Repo](https://github.com/arran4/golang-rpg-textbox) |
 

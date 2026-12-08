@@ -28,22 +28,13 @@ func main() {
 		panic(err)
 	}
 
-	// 2. Backend-neutral measurement in millimetres (no image allocation)
-	const dpi = 300.0
-	mmMeasurer := wordwrap.FaceMeasurer(face, 25.4/dpi)
-	items := wordwrap.TokenizeFlow(
-		"Backend-neutral layout computes physical coordinates without allocating raster buffers.",
-		mmMeasurer,
-		wordwrap.LatinTokenizer,
-	)
-	plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
-		OriginX:           10.0,
-		OriginY:           10.0,
-		MaxWidth:          70.0,
-		MaxHeight:         100.0,
-		Paginate:          true,
-		TrimTrailingSpace: true,
-	})
-	fmt.Printf("Laid out %d page(s), first page %.2fmm x %.2fmm, %d line(s)\n",
-		len(plan.Pages), plan.Pages[0].Width, plan.Pages[0].Height, len(plan.Pages[0].Lines))
+	// Use the same face and wrapper to inspect positions without a destination.
+	wrapper := wordwrap.NewSimpleWrapper([]*wordwrap.Content{
+		wordwrap.NewContent("Measure a line without drawing."),
+	}, face)
+	page, err := wrapper.LayoutPage(image.Rect(0, 0, 260, 120))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("Laid out %d line(s), more=%v\n", len(page.Lines), page.More)
 }

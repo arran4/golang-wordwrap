@@ -10,7 +10,7 @@ weight: 10
 - Splits text and inline measurable objects into indivisible boxes.
 - Folds boxes into lines and pages with overflow policies (`StrictBorders`, `DescentOverflow`, `FullOverflowDuplicate`) and alignment (`Left`, `Center`, `Right`, `Top`, `Middle`, `Bottom`).
 - Calculates multi-pass constrained layouts (`TextToSpecs` / `LayoutToSpecs`).
-- Computes backend-neutral positions, baselines, and multi-page plans via `LayoutFlow` without allocating raster images.
+- Computes backend-neutral positions, baselines, and incremental pages via `LayoutPage` without allocating raster images.
 
 ## What It Deliberately Does Not Do
 
@@ -28,4 +28,4 @@ go get github.com/arran4/golang-wordwrap@latest
 
 ## Minimal Example
 
-See [`examples/basic/main.go`](https://github.com/arran4/golang-wordwrap/blob/main/examples/basic/main.go) for a complete runnable program covering both `SimpleWrapTextToImage` and backend-neutral `LayoutFlow`.
+See [`examples/basic/main.go`](https://github.com/arran4/golang-wordwrap/blob/main/examples/basic/main.go) for a complete runnable program covering both `SimpleWrapTextToImage` and backend-neutral positioned pages.

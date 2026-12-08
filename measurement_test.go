@@ -277,12 +277,28 @@ func TestMeasuredFillContinuationAndAlignment(t *testing.T) {
 
 	fill := &wordwrap.FillLineBox{Box: wordwrap.NewMeasuredBox("B", fixed.I(4), face.Metrics()), Mode: wordwrap.FillRestOfLine}
 	fw := wordwrap.NewSimpleWrapper([]*wordwrap.Content{
-		wordwrap.NewContent("A"), wordwrap.NewBoxContent(fill), wordwrap.NewContent("C"),
+		wordwrap.NewContent("A"), wordwrap.NewBoxContent(fill, wordwrap.WithID("fill")), wordwrap.NewContent("C"),
 	}, face)
 	fitted := pageAt(t, fw, bounds)
 	if len(fitted.Lines) != 2 || fitted.Lines[0].Line.TextValue() != "AB" || fitted.Lines[1].Line.TextValue() != "C" ||
 		fitted.Lines[0].Boxes[1].Advance() != fixed.I(28) {
 		t.Fatalf("incorrect allocated fill width or line contents: %+v", fitted)
+	}
+	if got := fitted.Lines[0].Boxes[1].Box.(wordwrap.Identifier).ID(); got != "fill" {
+		t.Fatalf("fill identifier = %v", got)
+	}
+}
+
+func TestMeasuredExactFitWithInlineImages(t *testing.T) {
+	face := basicfont.Face7x13
+	picture := image.NewRGBA(image.Rect(0, 0, 7, 6))
+	for _, content := range []*wordwrap.Content{wordwrap.NewImageContent(picture), wordwrap.NewImageContent(picture, wordwrap.WithID("picture"))} {
+		w := wordwrap.NewSimpleWrapper([]*wordwrap.Content{wordwrap.NewContent("A"), content}, face)
+		p := pageAt(t, w, image.Rect(0, 0, 14, 50))
+		if p.More || p.OverflowX || len(p.Lines) != 1 || len(p.Lines[0].Boxes) != 2 ||
+			p.Lines[0].Boxes[1].Advance() != fixed.I(7) {
+			t.Fatalf("inline image must fit the available advance: %+v", p)
+		}
 	}
 }
 

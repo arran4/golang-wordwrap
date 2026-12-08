@@ -5,59 +5,52 @@ import (
 
 	wordwrap "github.com/arran4/golang-wordwrap"
 	"github.com/arran4/golang-wordwrap/util"
+	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
 )
 
 func main() {
-	const dpi = 300.0
+	const dpi = 300
 	face, err := util.GetFace("goregular", 11, dpi)
 	if err != nil {
 		panic(err)
 	}
-	measurer := wordwrap.FaceMeasurer(face, 25.4/dpi)
-
-	type span struct {
-		Kind string
-		Text string
+	mm := wordwrap.UnitScale(dpi / 25.4)
+	pageBounds, err := mm.Rectangle(12, 15, 75, 26)
+	if err != nil {
+		panic(err)
 	}
-
-	var items []wordwrap.FlowItem[span]
-	appendText := func(s string) {
-		for _, tok := range wordwrap.TokenizeFlow(s, measurer, wordwrap.LatinTokenizer) {
-			items = append(items, wordwrap.FlowItem[span]{
-				Advance:    tok.Advance,
-				Metrics:    tok.Metrics,
-				Whitespace: tok.Whitespace,
-				LineBreak:  tok.LineBreak,
-				Payload:    span{Kind: "text", Text: tok.Payload},
-			})
+	toFixed := func(value float64) fixed.Int26_6 {
+		result, err := mm.Fixed(value)
+		if err != nil {
+			panic(err)
 		}
+		return result
 	}
+	slot := wordwrap.NewMeasuredBox("", toFixed(35), font.Metrics{Ascent: toFixed(5.5), Descent: toFixed(1.5)})
+	wrapper := wordwrap.NewSimpleWrapper([]*wordwrap.Content{
+		wordwrap.NewContent("Form label: "),
+		wordwrap.NewBoxContent(slot, wordwrap.WithID("writable slot")),
+		wordwrap.NewContent("\n\nKeep entries legible and leave room for notes. Write dates in the same format throughout."),
+	}, face, wordwrap.HorizontalCenterBlock)
 
-	appendText("Account Label:")
-	items = append(items, wordwrap.FlowItem[span]{
-		Advance: 35.0,
-		Metrics: wordwrap.UnitMetrics{Ascent: 5.5, Descent: 1.5, Height: 7.0},
-		Payload: span{Kind: "slot", Text: "[35mm slot]"},
-	})
-	appendText("\n\nInstructions: store backup words offline with legible spacing.")
-
-	plan := wordwrap.LayoutFlow(items, wordwrap.LayoutConfig{
-		OriginX:              12.0,
-		OriginY:              15.0,
-		MaxWidth:             75.0,
-		MaxHeight:            26.0,
-		LineSpacing:          1.2,
-		HorizontalBlockAlign: wordwrap.HorizontalCenterBlock,
-		HorizontalAlign:      wordwrap.LeftLines,
-		Paginate:             true,
-		TrimTrailingSpace:    true,
-	})
-
-	fmt.Printf("Pages=%d Total=%.2fmm x %.2fmm Overflow=%v\n", len(plan.Pages), plan.TotalWidth, plan.TotalHeight, plan.Overflow)
-	for _, pg := range plan.Pages {
-		fmt.Printf("Page %d (%d lines, %.2fmm x %.2fmm):\n", pg.Index, len(pg.Lines), pg.Width, pg.Height)
-		for _, ln := range pg.Lines {
-			fmt.Printf("  line %d @ (%.2f, %.2f) baseline=%.2f h=%.2f items=%d\n", ln.Index, ln.X, ln.Y, ln.BaselineY, ln.Height, len(ln.Items))
+	for index := 0; wrapper.HasNext(); index++ {
+		page, err := wrapper.LayoutPage(pageBounds)
+		if err != nil {
+			panic(err)
+		}
+		if page.Stalled || page.OverflowX || page.OverflowY {
+			panic("page is too small for its contents")
+		}
+		fmt.Printf("Page %d (%d lines)\n", index+1, len(page.Lines))
+		for _, line := range page.Lines {
+			fmt.Printf("  %q at (%.2f, %.2f) baseline %.2f mm\n",
+				line.Line.TextValue(), mm.Value(line.Bounds.Min.X), mm.Value(line.Bounds.Min.Y), mm.Value(line.Baseline))
+			for _, pos := range line.Boxes {
+				if id, ok := pos.Box.(wordwrap.Identifier); ok {
+					fmt.Printf("    %s, advance %.2f mm\n", id.ID(), mm.Value(pos.Advance()))
+				}
+			}
 		}
 	}
 }
