@@ -55,7 +55,8 @@ func (t *TiledImage) At(x, y int) color.Color {
 // SourceImageMapper allows passing in of an option that will map the original input in some way
 type SourceImageMapper func(image.Image) image.Image
 
-// Apply installs the image source mapper, composing with any previously installed mapper.
+// Apply appends a source mapper in registration order, passing along the previous
+// mapper's result. A nil callback leaves the configuration unchanged.
 func (s SourceImageMapper) Apply(config *DrawConfig) {
 	if config == nil || s == nil {
 		return
@@ -70,7 +71,8 @@ func (s SourceImageMapper) Apply(config *DrawConfig) {
 	}
 }
 
-// Apply installs the box recorder, composing with any previously installed recorder.
+// Apply appends a recorder in registration order. A nil callback leaves the
+// configuration unchanged.
 func (s BoxRecorder) Apply(config *DrawConfig) {
 	if config == nil || s == nil {
 		return
@@ -116,10 +118,14 @@ type BoxPositionStats struct {
 	WordOffset    int
 }
 
-// BoxDrawMap allows the modification of boxes
+// BoxDrawMap can replace a box at draw time while preserving its layout slot.
+// Returning nil suppresses drawing, recording, and subsequent box mappers for
+// that slot. Mapping and recording callbacks run synchronously and receive the
+// position statistics for the original slot.
 type BoxDrawMap func(box Box, drawOps *DrawConfig, bps *BoxPositionStats) Box
 
-// Apply installs the box draw mapper, composing with any previously installed mapper.
+// Apply appends a box mapper in registration order. A nil callback leaves the
+// configuration unchanged.
 func (s BoxDrawMap) Apply(config *DrawConfig) {
 	if config == nil || s == nil {
 		return
@@ -127,7 +133,11 @@ func (s BoxDrawMap) Apply(config *DrawConfig) {
 	if config.BoxDrawMap != nil {
 		orig := config.BoxDrawMap
 		config.BoxDrawMap = func(box Box, drawOps *DrawConfig, bps *BoxPositionStats) Box {
-			return s(orig(box, drawOps, bps), drawOps, bps)
+			box = orig(box, drawOps, bps)
+			if box == nil {
+				return nil
+			}
+			return s(box, drawOps, bps)
 		}
 	} else {
 		config.BoxDrawMap = s
