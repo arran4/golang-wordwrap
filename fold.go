@@ -174,6 +174,11 @@ func (l *SimpleLine) turnOnBox() {
 	l.boxLine = true
 }
 
+// TurnOnBox turns on drawing a box around the used portion of the line.
+func (l *SimpleLine) TurnOnBox() {
+	l.turnOnBox()
+}
+
 // DrawLine renders image to image, you can control the location by using the SubImage function.
 func (l *SimpleLine) DrawLine(i Image, options ...DrawOption) error {
 	bounds := i.Bounds()
@@ -382,6 +387,22 @@ func (l *SimpleLine) Size() image.Rectangle {
 			Y: (l.size.Max.Y - l.size.Min.Y).Ceil(),
 		},
 	}
+}
+
+var _ LineOptionAdder = (*SimpleFolder)(nil)
+var _ YOverflowSetter = (*SimpleFolder)(nil)
+var _ PageBreakBoxSetter = (*SimpleFolder)(nil)
+
+// AddLineOption registers a hook applied to each newly constructed line.
+func (sf *SimpleFolder) AddLineOption(fn func(Line)) {
+	if fn != nil {
+		sf.lineOptions = append(sf.lineOptions, fn)
+	}
+}
+
+// SetYOverflow configures the vertical overflow mode on SimpleFolder.
+func (sf *SimpleFolder) SetYOverflow(mode OverflowMode) {
+	sf.yOverflow = mode
 }
 
 // SetPageBreakBox sets the page break box, this is called by an Option

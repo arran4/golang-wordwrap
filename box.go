@@ -95,6 +95,14 @@ type SimpleBoxer struct {
 
 // Ensures that SimpleBoxer fits model
 var _ Boxer = (*SimpleBoxer)(nil)
+var _ PostBoxOptionAdder = (*SimpleBoxer)(nil)
+
+// AddPostBoxOption registers a hook invoked on boxes emitted by SimpleBoxer.
+func (sb *SimpleBoxer) AddPostBoxOption(fn func(Box)) {
+	if fn != nil {
+		sb.postBoxOptions = append(sb.postBoxOptions, fn)
+	}
+}
 
 // RichBoxer alias for backward compatibility
 type RichBoxer = SimpleBoxer
@@ -704,9 +712,24 @@ func (sb *SimpleTextBox) FontDrawer() *font.Drawer {
 	return sb.drawer
 }
 
+// enableBoxBorder enables debug/selection border drawing on b if it supports BoxBorderEnabler or turnOnBox.
+func enableBoxBorder(b Box) {
+	switch b := b.(type) {
+	case BoxBorderEnabler:
+		b.TurnOnBox()
+	case interface{ turnOnBox() }:
+		b.turnOnBox()
+	}
+}
+
 // turnOnBox draws a box around the box
 func (sb *SimpleTextBox) turnOnBox() {
 	sb.boxBox = true
+}
+
+// TurnOnBox enables drawing a box around the box.
+func (sb *SimpleTextBox) TurnOnBox() {
+	sb.turnOnBox()
 }
 
 // AdvanceRect width of text
@@ -886,10 +909,12 @@ func (p *PageBreakBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 
 // turnOnBox draws a box around the box
 func (p *PageBreakBox) turnOnBox() {
-	switch p := p.VisualBox.(type) {
-	case interface{ turnOnBox() }:
-		p.turnOnBox()
-	}
+	enableBoxBorder(p.VisualBox)
+}
+
+// TurnOnBox enables drawing a box around the page break box.
+func (p *PageBreakBox) TurnOnBox() {
+	p.turnOnBox()
 }
 
 // FontDrawer font used
@@ -951,8 +976,20 @@ func (ib *IDBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 	ib.Box.DrawBox(i, y, dc)
 }
 
+func (ib *IDBox) turnOnBox() {
+	enableBoxBorder(ib.Box)
+}
+
+// TurnOnBox enables drawing a box around the inner box.
+func (ib *IDBox) TurnOnBox() {
+	ib.turnOnBox()
+}
+
 // Interface enforcement
-var _ Box = (*IDBox)(nil)
+var (
+	_ Box              = (*IDBox)(nil)
+	_ BoxBorderEnabler = (*IDBox)(nil)
+)
 
 // ImageBox is a box that contains an image
 type ImageBox struct {
@@ -1006,6 +1043,11 @@ func (ib *ImageBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 // turnOnBox draws a box around the box
 func (ib *ImageBox) turnOnBox() {
 	ib.boxBox = true
+}
+
+// TurnOnBox enables drawing a box around the image box.
+func (ib *ImageBox) TurnOnBox() {
+	ib.turnOnBox()
 }
 
 // FontDrawer font used
@@ -1109,10 +1151,12 @@ func (bb *BackgroundBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 // turnOnBox draws a box around the box
 func (bb *BackgroundBox) turnOnBox() {
 	bb.boxBox = true
-	// We might want to pass it down?
-	if b, ok := bb.Box.(interface{ turnOnBox() }); ok {
-		b.turnOnBox()
-	}
+	enableBoxBorder(bb.Box)
+}
+
+// TurnOnBox enables drawing a box around the background box and its child.
+func (bb *BackgroundBox) TurnOnBox() {
+	bb.turnOnBox()
 }
 
 // EffectType defines when the effect is applied
@@ -1166,10 +1210,12 @@ func (eb *EffectBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 // turnOnBox draws a box around the box
 func (eb *EffectBox) turnOnBox() {
 	eb.boxBox = true
-	// Pass down
-	if b, ok := eb.Box.(interface{ turnOnBox() }); ok {
-		b.turnOnBox()
-	}
+	enableBoxBorder(eb.Box)
+}
+
+// TurnOnBox enables drawing a box around the effect box and its child.
+func (eb *EffectBox) TurnOnBox() {
+	eb.turnOnBox()
 }
 
 // Interface enforcement
@@ -1221,9 +1267,12 @@ func (ab *AlignedBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 
 // turnOnBox draws a box around the box
 func (ab *AlignedBox) turnOnBox() {
-	if b, ok := ab.Box.(interface{ turnOnBox() }); ok {
-		b.turnOnBox()
-	}
+	enableBoxBorder(ab.Box)
+}
+
+// TurnOnBox enables drawing a box around the aligned child box.
+func (ab *AlignedBox) TurnOnBox() {
+	ab.turnOnBox()
 }
 
 // Interface enforcement
@@ -1275,9 +1324,12 @@ func (hab *HorizontalAlignedBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfi
 }
 
 func (hab *HorizontalAlignedBox) turnOnBox() {
-	if b, ok := hab.Box.(interface{ turnOnBox() }); ok {
-		b.turnOnBox()
-	}
+	enableBoxBorder(hab.Box)
+}
+
+// TurnOnBox enables drawing a box around the horizontally aligned child box.
+func (hab *HorizontalAlignedBox) TurnOnBox() {
+	hab.turnOnBox()
 }
 
 // Interface enforcement

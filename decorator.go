@@ -17,6 +17,7 @@ type DecorationBox struct {
 	Margin        fixed.Rectangle26_6
 	Background    image.Image
 	BgPositioning BackgroundPositioning
+	boxBox        bool
 }
 
 // NewDecorationBox constructor
@@ -72,7 +73,22 @@ func (db *DecorationBox) DrawBox(i Image, y fixed.Int26_6, dc *DrawConfig) {
 
 	yOffset := db.Padding.Min.Y + db.Margin.Min.Y
 	db.Box.DrawBox(innerImg, y-yOffset, dc)
+	if db.boxBox {
+		DrawBox(i, b, dc)
+	}
 }
+
+func (db *DecorationBox) turnOnBox() {
+	db.boxBox = true
+	enableBoxBorder(db.Box)
+}
+
+// TurnOnBox enables drawing a box around the decorated box and its inner box.
+func (db *DecorationBox) TurnOnBox() {
+	db.turnOnBox()
+}
+
+var _ BoxBorderEnabler = (*DecorationBox)(nil)
 
 // MinSize returns the minimum size of the inner box plus any horizontal and vertical padding and margins.
 func (db *DecorationBox) MinSize() (fixed.Int26_6, fixed.Int26_6) {
