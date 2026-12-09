@@ -55,27 +55,35 @@ func (t *TiledImage) At(x, y int) color.Color {
 // SourceImageMapper allows passing in of an option that will map the original input in some way
 type SourceImageMapper func(image.Image) image.Image
 
-// Apply installs the image source mapper
+// Apply installs the image source mapper, composing with any previously installed mapper.
 func (s SourceImageMapper) Apply(config *DrawConfig) {
+	if config == nil || s == nil {
+		return
+	}
 	if config.SourceImageMapper != nil {
 		orig := config.SourceImageMapper
 		config.SourceImageMapper = func(i image.Image) image.Image {
 			return s(orig(i))
 		}
+	} else {
+		config.SourceImageMapper = s
 	}
-	config.SourceImageMapper = s
 }
 
-// Apply installs the image source mapper
+// Apply installs the box recorder, composing with any previously installed recorder.
 func (s BoxRecorder) Apply(config *DrawConfig) {
+	if config == nil || s == nil {
+		return
+	}
 	if config.BoxRecorder != nil {
 		orig := config.BoxRecorder
 		config.BoxRecorder = func(box Box, min, max image.Point, bps *BoxPositionStats) {
 			orig(box, min, max, bps)
 			s(box, min, max, bps)
 		}
+	} else {
+		config.BoxRecorder = s
 	}
-	config.BoxRecorder = s
 }
 
 // Interface enforcement
@@ -111,15 +119,19 @@ type BoxPositionStats struct {
 // BoxDrawMap allows the modification of boxes
 type BoxDrawMap func(box Box, drawOps *DrawConfig, bps *BoxPositionStats) Box
 
-// Apply installs the image source mapper
+// Apply installs the box draw mapper, composing with any previously installed mapper.
 func (s BoxDrawMap) Apply(config *DrawConfig) {
+	if config == nil || s == nil {
+		return
+	}
 	if config.BoxDrawMap != nil {
 		orig := config.BoxDrawMap
 		config.BoxDrawMap = func(box Box, drawOps *DrawConfig, bps *BoxPositionStats) Box {
 			return s(orig(box, drawOps, bps), drawOps, bps)
 		}
+	} else {
+		config.BoxDrawMap = s
 	}
-	config.BoxDrawMap = s
 }
 
 // Interface enforcement
@@ -144,7 +156,9 @@ func (c *DrawConfig) ApplyMap(b Box, bps *BoxPositionStats) Box {
 func NewDrawConfig(options ...DrawOption) *DrawConfig {
 	dc := &DrawConfig{}
 	for _, option := range options {
-		option.Apply(dc)
+		if option != nil {
+			option.Apply(dc)
+		}
 	}
 	return dc
 }

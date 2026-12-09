@@ -104,3 +104,101 @@ func TestTiledImage(t *testing.T) {
 		}
 	})
 }
+
+func TestDrawOptionComposition(t *testing.T) {
+	t.Run("SourceImageMapper composes in registration order", func(t *testing.T) {
+		var order []string
+		m1 := SourceImageMapper(func(img image.Image) image.Image {
+			order = append(order, "m1")
+			return img
+		})
+		m2 := SourceImageMapper(func(img image.Image) image.Image {
+			order = append(order, "m2")
+			return image.NewUniform(color.RGBA{R: 10, G: 20, B: 30, A: 255})
+		})
+		m3 := SourceImageMapper(func(img image.Image) image.Image {
+			order = append(order, "m3")
+			r, _, _, _ := img.At(0, 0).RGBA()
+			return image.NewUniform(color.RGBA{R: uint8(r >> 8), G: 99, B: 30, A: 255})
+		})
+
+		dc := NewDrawConfig(m1, m2, m3)
+		out := dc.SourceImageMapper(image.Black)
+
+		if len(order) != 3 || order[0] != "m1" || order[1] != "m2" || order[2] != "m3" {
+			t.Fatalf("composition order = %v, want [m1 m2 m3]", order)
+		}
+		r, g, b, a := out.At(0, 0).RGBA()
+		if r>>8 != 10 || g>>8 != 99 || b>>8 != 30 || a>>8 != 255 {
+			t.Fatalf("composed image color = (%d,%d,%d,%d), want (10,99,30,255)", r>>8, g>>8, b>>8, a>>8)
+		}
+	})
+
+	t.Run("BoxRecorder composes all callbacks with stats", func(t *testing.T) {
+		var log1, log2, log3 []int
+		r1 := BoxRecorder(func(b Box, min, max image.Point, bps *BoxPositionStats) {
+			log1 = append(log1, bps.PageBoxOffset)
+		})
+		r2 := BoxRecorder(func(b Box, min, max image.Point, bps *BoxPositionStats) {
+			log2 = append(log2, bps.WordOffset)
+		})
+		r3 := BoxRecorder(func(b Box, min, max image.Point, bps *BoxPositionStats) {
+			log3 = append(log3, bps.NumberInLine)
+		})
+
+		dc := NewDrawConfig(r1, r2, r3)
+		lps := &LinePositionStats{LineNumber: 1, PageBoxOffset: 4, WordOffset: 2, PageNumber: 0}
+		bps := lps.BoxPositionStats(3)
+		dc.BoxRecorder(nil, image.Pt(1, 2), image.Pt(5, 6), bps)
+
+		if len(log1) != 1 || log1[0] != 7 {
+			t.Fatalf("r1 recorded %v, want [7]", log1)
+		}
+		if len(log2) != 1 || log2[0] != 5 {
+			t.Fatalf("r2 recorded %v, want [5]", log2)
+		}
+		if len(log3) != 1 || log3[0] != 3 {
+			t.Fatalf("r3 recorded %v, want [3]", log3)
+		}
+	})
+
+	t.Run("BoxDrawMap composes transformations in registration order", func(t *testing.T) {
+		var order []string
+		b1 := BoxDrawMap(func(b Box, _ *DrawConfig, _ *BoxPositionStats) Box {
+			order = append(order, "b1")
+			return b
+		})
+		b2 := BoxDrawMap(func(b Box, _ *DrawConfig, _ *BoxPositionStats) Box {
+			order = append(order, "b2")
+			return &LineBreakBox{}
+		})
+		b3 := BoxDrawMap(func(b Box, _ *DrawConfig, _ *BoxPositionStats) Box {
+			order = append(order, "b3")
+			if b == nil {
+				t.Fatalf("expected non-nil box from b2")
+			}
+			return b
+		})
+
+		dc := NewDrawConfig(b1, b2, b3)
+		initial := &IDBox{id: "initial"}
+		res := dc.ApplyMap(initial, &BoxPositionStats{LinePositionStats: &LinePositionStats{}})
+
+		if len(order) != 3 || order[0] != "b1" || order[1] != "b2" || order[2] != "b3" {
+			t.Fatalf("composition order = %v, want [b1 b2 b3]", order)
+		}
+		if _, ok := res.(*LineBreakBox); !ok {
+			t.Fatalf("result type = %T, want *LineBreakBox", res)
+		}
+	})
+
+	t.Run("Nil DrawOption and nil typed callbacks do not panic", func(t *testing.T) {
+		var nilMapper SourceImageMapper
+		var nilRecorder BoxRecorder
+		var nilDrawMap BoxDrawMap
+		dc := NewDrawConfig(nil, nilMapper, nilRecorder, nilDrawMap)
+		if dc.SourceImageMapper != nil || dc.BoxRecorder != nil || dc.BoxDrawMap != nil {
+			t.Fatalf("expected nil callbacks in empty DrawConfig")
+		}
+	})
+}
