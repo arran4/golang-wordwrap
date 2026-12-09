@@ -260,10 +260,6 @@ func TestSimpleWrapTextToRect_Helper(t *testing.T) {
 }
 
 func TestBlockAlignment(t *testing.T) {
-	// Test Vertical and Horizontal block alignment logic by inspecting offset of rendered lines
-	// Since RenderLines calculates offset internally, we might need to inspect it or trust it works.
-	// But `calculateAlignmentOffset` is a method on SimpleWrapper.
-
 	sw := NewSimpleWrapper(nil, FontFace16DPI180ForTest(t))
 
 	// Create mock lines of known size
@@ -274,9 +270,23 @@ func TestBlockAlignment(t *testing.T) {
 	// Total block size: 100 x 40.
 
 	bounds := image.Rect(0, 0, 200, 200)
+	offset := func() image.Point {
+		t.Helper()
+		var result image.Point
+		err := sw.placeLines(lines, bounds, bounds.Min, false, false, func(line Line, x, y int64) error {
+			if line == lines[0] {
+				result = image.Pt(int(x>>6), int(y>>6))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
 
 	// Test Default (Top Left)
-	off := sw.calculateAlignmentOffset(lines, bounds)
+	off := offset()
 	if off != (image.Point{0, 0}) {
 		t.Errorf("Default offset = %v, want (0,0)", off)
 	}
@@ -284,7 +294,7 @@ func TestBlockAlignment(t *testing.T) {
 	// Test Center/Center
 	sw.SetHorizontalBlockPosition(HorizontalCenterBlock)
 	sw.SetVerticalBlockPosition(VerticalCenterBlock)
-	off = sw.calculateAlignmentOffset(lines, bounds)
+	off = offset()
 	// X: (200 - 100)/2 = 50
 	// Y: (200 - 40)/2 = 80
 	want := image.Point{50, 80}
@@ -295,7 +305,7 @@ func TestBlockAlignment(t *testing.T) {
 	// Test Right/Bottom
 	sw.SetHorizontalBlockPosition(RightBlock)
 	sw.SetVerticalBlockPosition(BottomBlock)
-	off = sw.calculateAlignmentOffset(lines, bounds)
+	off = offset()
 	// X: 200 - 100 = 100
 	// Y: 200 - 40 = 160
 	want = image.Point{100, 160}

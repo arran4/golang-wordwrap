@@ -552,4 +552,4 @@ The exposed state APIs on the `SimpleFolder`, `SimpleLine`, and `SimpleWrapper` 
 *   `GetPageBreakBox() / SetPageBreakBox(Box)`: Manage the active page-break indicator.
 *   `LastFontDrawer() *font.Drawer`: Access the font state left at the end of folding.
 
-Higher-level libraries such as `golang-rich-text` should compose these capabilities via interface type assertions (`l.(interface{ SetStats(...) })`) rather than duplicating `golang-wordwrap`'s internal text-folding logic.
+Higher-level libraries can compose these capabilities via interface type assertions (`l.(interface{ SetStats(...) })`) and reuse Wordwrap's folding logic.

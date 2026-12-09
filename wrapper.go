@@ -91,54 +91,77 @@ type HorizontalLinePositioner interface {
 // RenderLines draws the boxes for the given lines. on the image, starting at the specified point ignoring the original
 // boundaries but maintaining the wrapping. Also applies alignment options.
 func (sw *SimpleWrapper) RenderLines(i Image, ls []Line, at image.Point, options ...DrawOption) error {
-	bounds := i.Bounds()
-	offset := sw.calculateAlignmentOffset(ls, bounds)
-	for _, l := range ls {
-		s := l.Size()
-		if l, ok := l.(HorizontalLinePositioner); ok {
-			switch l.GetHorizontalLinePosition() {
-			case HorizontalCenterLines:
-				s = s.Add(image.Pt((bounds.Max.X-(s.Max.X-s.Min.X))/2, 0))
-			case RightLines:
-				s = s.Add(image.Pt(bounds.Max.X-(s.Max.X-s.Min.X), 0))
-			}
-		}
-		rgba := i.SubImage(s.Add(offset).Add(at)).(Image)
-		if err := l.DrawLine(rgba, options...); err != nil {
+	return sw.placeLines(ls, i.Bounds(), at, false, false, func(line Line, x, y int64) error {
+		point := image.Pt(int(x>>6), int(y>>6))
+		rgba := i.SubImage(line.Size().Add(point)).(Image)
+		if err := line.DrawLine(rgba, options...); err != nil {
 			return fmt.Errorf("drawing text: %s", err)
 		}
-		at.Y += s.Dy()
-	}
-	return nil
+		return nil
+	})
 }
 
-// calculateAlignmentOffset calculates the appropriate alignment offset for the block alignments VerticalBlockPosition
-// and HorizontalBlockPosition
-func (sw *SimpleWrapper) calculateAlignmentOffset(ls []Line, bounds image.Rectangle) (offset image.Point) {
-	var actualSize *image.Point
-	if sw.horizontalBlockPosition != LeftBLock || sw.verticalBlockPosition != TopBLock {
-		actualSize = &image.Point{}
-		for _, l := range ls {
-			s := l.Size()
-			actualSize.Y += s.Dy()
-			if s.Dx() > actualSize.X {
-				actualSize.X = s.Dx()
-			}
+// placeLines aligns the block once and aligns its lines within it. The raster
+// path uses each line's integer size. Measured pages use fitted fixed sizes.
+func (sw *SimpleWrapper) placeLines(lines []Line, bounds image.Rectangle, at image.Point, ignoreY, exact bool, visit func(Line, int64, int64) error) error {
+	sizeOf := func(line Line) (w, h int64) {
+		if exact {
+			sl := line.(*SimpleLine)
+			return int64(sl.size.Max.X), int64(sl.height())
+		}
+		size := line.Size().Size()
+		return int64(size.X) * 64, int64(size.Y) * 64
+	}
+	center := func(space int64) int64 {
+		if exact {
+			return space / 2
+		}
+		return (space / 128) * 64
+	}
+	var blockWidth, blockHeight int64
+	if sw.horizontalBlockPosition != LeftBLock || !ignoreY && sw.verticalBlockPosition != TopBLock {
+		for _, line := range lines {
+			w, h := sizeOf(line)
+			blockWidth = max(blockWidth, w)
+			blockHeight += h
 		}
 	}
+	areaWidth, areaHeight := int64(bounds.Dx())*64, int64(bounds.Dy())*64
+	x, y := int64(at.X)*64, int64(at.Y)*64
+	lineWidth := areaWidth
 	switch sw.horizontalBlockPosition {
 	case HorizontalCenterBlock:
-		offset.X = (bounds.Dx() - actualSize.X) / 2
+		x += center(areaWidth - blockWidth)
+		lineWidth = blockWidth
 	case RightBlock:
-		offset.X = bounds.Dx() - actualSize.X
+		x += areaWidth - blockWidth
+		lineWidth = blockWidth
 	}
-	switch sw.verticalBlockPosition {
-	case VerticalCenterBlock:
-		offset.Y = (bounds.Dy() - actualSize.Y) / 2
-	case BottomBlock:
-		offset.Y = bounds.Dy() - actualSize.Y
+	if !ignoreY {
+		switch sw.verticalBlockPosition {
+		case VerticalCenterBlock:
+			y += center(areaHeight - blockHeight)
+		case BottomBlock:
+			y += areaHeight - blockHeight
+		}
 	}
-	return offset
+	for _, line := range lines {
+		w, h := sizeOf(line)
+		lineX := x
+		if positioner, ok := line.(HorizontalLinePositioner); ok {
+			switch positioner.GetHorizontalLinePosition() {
+			case HorizontalCenterLines:
+				lineX += center(lineWidth - w)
+			case RightLines:
+				lineX += lineWidth - w
+			}
+		}
+		if err := visit(line, lineX, y); err != nil {
+			return err
+		}
+		y += h
+	}
+	return nil
 }
 
 // SimpleWrapTextToRect calculates and returns the position of each box and the image.Point it would end.
@@ -181,70 +204,102 @@ func (fiy FitterIgnoreY) Apply(c *FitterConfig) {
 
 var _ FitterOption = (*FitterIgnoreY)(nil)
 
-// TextToRect calculates and returns the position of each box and the image.Point it would end.
-func (sw *SimpleWrapper) TextToRect(r image.Rectangle, ops ...FitterOption) ([]Line, image.Point, error) {
+func fitterConfig(ops []FitterOption) FitterConfig {
 	config := FitterConfig{}
 	for _, op := range ops {
 		op.Apply(&config)
 	}
+	return config
+}
+
+// TextToRect folds the next page and returns its lines and the endpoint in r.
+func (sw *SimpleWrapper) TextToRect(r image.Rectangle, ops ...FitterOption) ([]Line, image.Point, error) {
+	lines, end, _, err := sw.textToRect(r, fitterConfig(ops), false)
+	return lines, end, err
+}
+
+func (sw *SimpleWrapper) textToRect(r image.Rectangle, config FitterConfig, measured bool) ([]Line, image.Point, bool, error) {
 	ls := make([]Line, 0)
-	p := r.Min
 	sf := NewSimpleFolder(sw.boxer, r, sw.fontDrawer, sw.folderOptions...)
+	sf.useLeading = measured
 	pageBoxCount := 0
-	for (p.Y-r.Min.Y) <= r.Dy() || config.IgnoreY {
-		l, err := sf.Next(r.Dy() - (p.Y - r.Min.Y))
+	pageHeight := int64(r.Dy()) * 64
+	var used int64
+	stalled := false
+	for used <= pageHeight || config.IgnoreY {
+		line, err := sf.next(pageHeight-used, config.IgnoreY)
 		if err != nil {
-			return nil, image.Point{}, fmt.Errorf("boxing text at line %d: %w", len(ls), err)
+			return nil, image.Point{}, false, fmt.Errorf("boxing text at line %d: %w", len(ls), err)
 		}
-		if l == nil {
+		if line == nil {
+			stalled = len(ls) == 0 && sf.boxer.HasNext()
 			break
 		}
-		s := l.Size()
-		stop := false
-		switch sf.yOverflow {
-		case StrictBorders:
-			// Handled elsewhere
-		case DescentOverflow:
-			if (p.Y - r.Min.Y + l.YValue()) > r.Dy() {
-				sf.boxer.Push(l.Boxes()...)
-				stop = true
-			}
-		case FullOverflowDuplicate:
-			if (p.Y - r.Min.Y + s.Dy()) > r.Dy() {
-				sf.boxer.Push(l.Boxes()...)
+		height, baseline := int64(line.height()), int64(line.yoffset)
+		if !measured {
+			height, baseline = int64(line.Size().Dy())*64, int64(line.YValue())*64
+		}
+		keepLine := true
+		if !config.IgnoreY {
+			switch sf.yOverflow {
+			case DescentOverflow:
+				if used+baseline > pageHeight {
+					sf.boxer.Unshift(line.Boxes()...)
+					keepLine = false
+					stalled = len(ls) == 0
+				}
+			case FullOverflowDuplicate:
+				if used+height > pageHeight {
+					sf.boxer.Unshift(line.Boxes()...)
+					stalled = len(ls) == 0
+				}
 			}
 		}
-		if stop {
+		if !keepLine {
 			break
 		}
-		l.SetStats(len(ls), sw.currentPage, sw.boxCount, pageBoxCount)
-		boxCount := len(l.Boxes())
+		line.SetStats(len(ls), sw.currentPage, sw.boxCount, pageBoxCount)
+		boxCount := len(line.Boxes())
 		sw.boxCount += boxCount
 		pageBoxCount += boxCount
-		ls = append(ls, l)
-		p.Y += s.Dy()
+		ls = append(ls, line)
+		used += height
 	}
 	if sf.pageBreakBox != nil && sf.boxer.HasNext() {
 		if len(ls) > 0 {
-			line := ls[len(ls)-1]
-			if n, err := line.PopSpaceFor(sf, r, NewPageBreak(sf.pageBreakBox)); err != nil {
-				return nil, image.Point{}, err
-			} else {
-				sw.boxCount -= n
+			line := ls[len(ls)-1].(*SimpleLine)
+			originalHeight := line.height()
+			n, err := line.PopSpaceFor(sf, r, NewPageBreak(sf.pageBreakBox))
+			if err != nil {
+				return nil, image.Point{}, false, err
 			}
+			sw.boxCount -= n
 			if len(line.Boxes()) == 1 {
-				return nil, image.Point{}, fmt.Errorf("page break too long or rect too small")
+				return nil, image.Point{}, false, fmt.Errorf("page break too long or rect too small")
 			}
-		} else if sf.pageBreakBox.MetricsRect().Height.Ceil() > r.Dy() {
-			return nil, image.Point{}, fmt.Errorf("page break too tall or rect too small")
+			if measured {
+				line.recalculateHeight()
+				used += int64(line.height() - originalHeight)
+			}
+		} else if !config.IgnoreY && int64(sf.pageBreakBox.MetricsRect().Height.Ceil())*64 > pageHeight {
+			return nil, image.Point{}, false, fmt.Errorf("page break too tall or rect too small")
 		}
 	}
 	sw.currentPage++
 	sw.fontDrawer = sf.lastFontDrawer
-	return ls, p, nil
+	return ls, r.Min.Add(image.Pt(0, int((used+63)/64))), stalled, nil
 }
 
 // HasNext are there any unprocessed bytes in the boxer
 func (sw *SimpleWrapper) HasNext() bool {
 	return sw.boxer.HasNext()
+}
+
+// Reset resets the underlying boxer and pagination counters so layout can run from the beginning.
+func (sw *SimpleWrapper) Reset() {
+	if sw.boxer != nil {
+		sw.boxer.Reset()
+	}
+	sw.currentPage = 0
+	sw.boxCount = 0
 }

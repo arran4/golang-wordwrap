@@ -3,6 +3,7 @@ package wordwrap
 import (
 	"fmt"
 	"image"
+	"math"
 	"strings"
 
 	"golang.org/x/image/font"
@@ -39,6 +40,8 @@ type SimpleLine struct {
 	boxAdvances            []fixed.Int26_6
 	size                   fixed.Rectangle26_6
 	yoffset                fixed.Int26_6
+	leading                fixed.Int26_6
+	useLeading             bool
 	boxLine                bool
 	fontDrawer             *font.Drawer
 	stats                  *LinePositionStats
@@ -74,7 +77,7 @@ func (l *SimpleLine) PopSpaceFor(sf *SimpleFolder, r image.Rectangle, box Box) (
 	lastWs := false
 	c := 0
 	var popped []Box
-	for r.Dx() < (l.size.Max.X - l.size.Min.X + ar).Ceil() {
+	for int64(r.Dx())*64 < int64(l.size.Max.X-l.size.Min.X)+int64(ar) {
 		b := l.Pop()
 		if b == nil {
 			if len(popped) > 0 {
@@ -109,8 +112,13 @@ func reverseAndUnshift(sf *SimpleFolder, popped []Box) {
 
 // Push a box onto the end, and also copy values in appropriately
 func (l *SimpleLine) Push(b Box, a fixed.Int26_6) {
-	m := b.MetricsRect()
 	l.size.Max.X += a
+	l.includeMetrics(b.MetricsRect())
+	l.boxes = append(l.boxes, b)
+	l.boxAdvances = append(l.boxAdvances, a)
+}
+
+func (l *SimpleLine) includeMetrics(m font.Metrics) {
 	ac := -m.Ascent
 	if ac < l.size.Min.Y {
 		l.size.Min.Y = ac
@@ -123,8 +131,22 @@ func (l *SimpleLine) Push(b Box, a fixed.Int26_6) {
 	if l.yoffset < yoffset {
 		l.yoffset = yoffset
 	}
-	l.boxes = append(l.boxes, b)
-	l.boxAdvances = append(l.boxAdvances, a)
+	l.leading = max(l.leading, m.Height)
+}
+
+func (l *SimpleLine) height() fixed.Int26_6 {
+	extent := l.size.Max.Y - l.size.Min.Y
+	if l.useLeading {
+		return max(extent, l.leading)
+	}
+	return extent
+}
+
+func (l *SimpleLine) recalculateHeight() {
+	l.size.Min.Y, l.size.Max.Y, l.yoffset, l.leading = 0, 0, 0, 0
+	for _, b := range l.boxes {
+		l.includeMetrics(b.MetricsRect())
+	}
 }
 
 // Pop a box off of the end of a line. Ignores all height components that will require a recalculation, drops PageBreak
@@ -137,6 +159,9 @@ func (l *SimpleLine) Pop() Box {
 	a := l.boxAdvances[len(l.boxAdvances)-1]
 	l.boxAdvances = l.boxAdvances[:len(l.boxAdvances)-1]
 	l.size.Max.X -= a
+	if l.useLeading {
+		return b
+	}
 	for {
 		switch box := b.(type) {
 		case *LineBreakBox:
@@ -230,6 +255,7 @@ type SimpleFolder struct {
 	lineOptions    []func(Line)
 	lastFontDrawer *font.Drawer
 	yOverflow      OverflowMode
+	useLeading     bool
 	// Last object on the last line before a page break if it isn't the last page
 	pageBreakBox Box
 }
@@ -247,8 +273,16 @@ func NewSimpleFolder(boxer Boxer, container image.Rectangle, lastFontDrawer *fon
 	return r
 }
 
-// Next generates the next life if space
+// Next generates the next line if it fits the available vertical space.
 func (sf *SimpleFolder) Next(yspace int) (Line, error) {
+	line, err := sf.next(int64(yspace)*64, false)
+	if line == nil {
+		return nil, err
+	}
+	return line, err
+}
+
+func (sf *SimpleFolder) next(yspace int64, ignoreY bool) (*SimpleLine, error) {
 	r := sf.NewLine()
 	for {
 		b, i, err := sf.boxer.Next()
@@ -259,23 +293,16 @@ func (sf *SimpleFolder) Next(yspace int) (Line, error) {
 			break
 		}
 
-		if r.Size().Dy() < b.MetricsRect().Height.Ceil() {
-			rollbackLine := false
-			if sf.pageBreakBox != nil && yspace < sf.pageBreakBox.MetricsRect().Height.Ceil() {
-				rollbackLine = true
-			}
-			switch sf.yOverflow {
-			case StrictBorders:
-				if b.MetricsRect().Height.Ceil() > yspace {
-					rollbackLine = true
-				}
-			}
-			if rollbackLine {
+		if !sf.useLeading && !ignoreY && r.Size().Dy() < b.MetricsRect().Height.Ceil() {
+			reserve := sf.pageBreakBox != nil && yspace < int64(sf.pageBreakBox.MetricsRect().Height.Ceil())*64
+			tooTall := sf.yOverflow == StrictBorders && yspace < int64(b.MetricsRect().Height.Ceil())*64
+			if reserve || tooTall {
 				sf.boxer.Push(r.boxes...)
 				sf.boxer.Push(b)
 				return nil, nil
 			}
 		}
+
 		done, err := sf.fitAddBox(i, b, r)
 		if err != nil {
 			return r, err
@@ -285,6 +312,13 @@ func (sf *SimpleFolder) Next(yspace int) (Line, error) {
 		}
 	}
 	if len(r.boxes) == 0 {
+		return nil, nil
+	}
+	if sf.useLeading && int64(r.size.Max.Y)-int64(r.size.Min.Y) > math.MaxInt32 {
+		return nil, fmt.Errorf("combined line metrics exceed the fixed-point layout range")
+	}
+	if sf.useLeading && !ignoreY && sf.yOverflow == StrictBorders && int64(r.height()) > yspace {
+		sf.boxer.Unshift(r.boxes...)
 		return nil, nil
 	}
 	for _, option := range sf.lineOptions {
@@ -300,6 +334,7 @@ func (sf *SimpleFolder) NewLine() *SimpleLine {
 		boxAdvances: []fixed.Int26_6{},
 		size:        fixed.R(0, 0, 0, 0),
 		fontDrawer:  sf.lastFontDrawer,
+		useLeading:  sf.useLeading,
 	}
 }
 
@@ -311,32 +346,42 @@ func (sf *SimpleFolder) fitAddBox(i int, b Box, l *SimpleLine) (bool, error) {
 		sf.lastFontDrawer = fontDrawer
 	}
 	a := b.AdvanceRect()
-	switch bx := b.(type) {
+	if sf.useLeading {
+		m := b.MetricsRect()
+		if a < 0 || m.Ascent < 0 || m.Descent < 0 || m.Height < 0 {
+			return false, fmt.Errorf("box has negative advance or vertical metrics")
+		}
+	}
+	fitBox := b
+	if identified, ok := b.(*IDBox); ok && sf.useLeading {
+		fitBox = identified.Box
+	}
+	switch bx := fitBox.(type) {
 	case *FillLineBox:
 		switch bx.Mode {
 		case FillEntireLine:
 			if len(l.boxes) > 0 {
-				sf.boxer.Push(bx)
+				sf.boxer.Push(b)
 				return true, nil
 			}
 			a = fixed.I(sf.container.Dx())
 			if bx.AdvanceRect() > a {
 				a = bx.AdvanceRect()
 			}
-			l.Push(bx, a)
+			l.Push(b, a)
 			return true, nil
 		case FillRestOfLine:
 			currentWidthFixed := l.size.Max.X - l.size.Min.X
 			remainingFixed := fixed.I(sf.container.Dx()) - currentWidthFixed
 			if bx.AdvanceRect() > remainingFixed && len(l.boxes) > 0 {
-				sf.boxer.Push(bx)
+				sf.boxer.Push(b)
 				return true, nil
 			}
 			a = remainingFixed
 			if bx.AdvanceRect() > a {
 				a = bx.AdvanceRect()
 			}
-			l.Push(bx, a)
+			l.Push(b, a)
 			return true, nil
 		}
 	case *LineBreakBox:
@@ -345,12 +390,14 @@ func (sf *SimpleFolder) fitAddBox(i int, b Box, l *SimpleLine) (bool, error) {
 		// Check total width (Fixed Int26_6 addition then Ceil) against Container width (Int)
 		// irdx (Integers) is not precise enough for strict accumulation
 		currentWidthFixed := l.size.Max.X - l.size.Min.X
-		newTotalWidthFixed := currentWidthFixed + a
-		if newTotalWidthFixed.Ceil() > sf.container.Dx() {
-			if b.Whitespace() {
-				b = &LineBreakBox{
-					Box: b,
+		newTotalWidthFixed := int64(currentWidthFixed) + int64(a)
+		if newTotalWidthFixed > int64(sf.container.Dx())*64 {
+			if b.Whitespace() && (!sf.useLeading || len(l.boxes) > 0) {
+				if sf.useLeading {
+					l.Push(b, 0)
+					return true, nil
 				}
+				b = &LineBreakBox{Box: b}
 				l.boxes = append(l.boxes, b)
 				l.boxAdvances = append(l.boxAdvances, a)
 			} else if len(l.boxes) == 0 {
@@ -363,15 +410,13 @@ func (sf *SimpleFolder) fitAddBox(i int, b Box, l *SimpleLine) (bool, error) {
 			}
 		}
 	case *ImageBox:
-		irdx := a.Ceil()
-		szdx := (l.size.Max.X - l.size.Min.X).Ceil()
-		cdx := sf.container.Dx()
-		if irdx+szdx >= cdx {
-			if len(l.boxes) > 0 {
-				sf.boxer.Push(b)
-				done = true
-				return done, nil
-			}
+		fits := int64(a)+int64(l.size.Max.X) <= int64(sf.container.Dx())*64
+		if !sf.useLeading {
+			fits = a.Ceil()+l.size.Max.X.Ceil() < sf.container.Dx()
+		}
+		if !fits && len(l.boxes) > 0 {
+			sf.boxer.Push(b)
+			return true, nil
 		}
 	}
 	l.Push(b, a)
@@ -384,7 +429,7 @@ func (l *SimpleLine) Size() image.Rectangle {
 		Min: image.Point{},
 		Max: image.Point{
 			X: (l.size.Max.X - l.size.Min.X).Ceil(),
-			Y: (l.size.Max.Y - l.size.Min.Y).Ceil(),
+			Y: l.height().Ceil(),
 		},
 	}
 }
