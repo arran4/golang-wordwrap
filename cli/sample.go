@@ -186,10 +186,5 @@ func SampleGameMenu() error {
 }
 
 func getFontFace(fontname string, fontsize float64, dpi float64) (font.Face, error) {
-	gr, err := util.OpenFont(fontname)
-	if err != nil {
-		return nil, err
-	}
-	grf := util.GetFontFace(fontsize, dpi, gr)
-	return grf, err
+	return util.GetFace(fontname, fontsize, dpi)
 }

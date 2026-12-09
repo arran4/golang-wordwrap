@@ -270,30 +270,27 @@ func TestSimpleBoxer_BoxNextWord(t *testing.T) {
 }
 
 func FontFace16DPI180ForTest(t *testing.T) font.Face {
-	gr, err := util.OpenFont("goregular")
+	gr, err := util.OpenFont("goregular") //nolint:staticcheck // preserves truetype glyph metrics for golden wrapper_test parity
 	if err != nil {
 		t.Errorf("Error opening font %s: %s", "goregular", err)
 	}
-	grf := util.GetFontFace(16, 180, gr)
-	return grf
+	return util.GetFontFace(16, 180, gr) //nolint:staticcheck
 }
 
 func FontFace16DPI75ForTest(t *testing.T) font.Face {
-	gr, err := util.OpenFont("goregular")
+	gr, err := util.OpenFont("goregular") //nolint:staticcheck // preserves truetype glyph metrics for golden wrapper_test parity
 	if err != nil {
 		t.Errorf("Error opening font %s: %s", "goregular", err)
 	}
-	grf := util.GetFontFace(16, 75, gr)
-	return grf
+	return util.GetFontFace(16, 75, gr) //nolint:staticcheck
 }
 
 func FontFace24DPI180ForTest(t *testing.T) font.Face {
-	gr, err := util.OpenFont("goregular")
+	gr, err := util.OpenFont("goregular") //nolint:staticcheck // preserves truetype glyph metrics for golden wrapper_test parity
 	if err != nil {
 		t.Errorf("Error opening font %s: %s", "goregular", err)
 	}
-	grf := util.GetFontFace(24, 180, gr)
-	return grf
+	return util.GetFontFace(24, 180, gr) //nolint:staticcheck
 }
 
 func TestSimpleBoxer_Reset(t *testing.T) {

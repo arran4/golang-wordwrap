@@ -15,12 +15,18 @@ import (
 
 // TextToImage is a subcommand `wordwrap texttoimage`
 func TextToImage() error {
-	gr, err := util.OpenFont("goregular")
+	fontRegular, err := util.GetFace("goregular", 24, 96)
 	if err != nil {
 		return fmt.Errorf("failed to open font: %w", err)
 	}
-	fontRegular := util.GetFontFace(24, 96, gr)
-	fontLarge := util.GetFontFace(48, 96, gr)
+	fontLarge, err := util.GetFace("goregular", 48, 96)
+	if err != nil {
+		return fmt.Errorf("failed to open font: %w", err)
+	}
+	fontHighDPI, err := util.GetFace("goregular", 24, 300)
+	if err != nil {
+		return fmt.Errorf("failed to open font: %w", err)
+	}
 
 	lorem := "Lorem ipsum dolor sit amet, consectetur adipiscing elit."
 	longLorem := lorem + " " + lorem + " " + lorem
@@ -111,7 +117,7 @@ func TextToImage() error {
 		{
 			Name: "08_HighDPI_Margin",
 			Args: []interface{}{
-				util.GetFontFace(24, 300, gr),
+				fontHighDPI,
 				"High DPI Document (300 DPI) with Padding. White Background.",
 				"\n\n",
 				longLorem, longLorem, longLorem,
